@@ -1,6 +1,6 @@
 import { test, describe, expect, vi } from 'vitest'
-import { defineProxy, MESSAGE_SENDER_TYPE, MESSAGE_TYPE } from 'comctx'
-import type { Adapter } from 'comctx'
+import { createLogger, defineProxy, MESSAGE_SENDER_TYPE, MESSAGE_TYPE } from 'comctx'
+import type { Adapter, LogRecord } from 'comctx'
 import EventHub from '@resreq/event-hub'
 
 class Counter {
@@ -357,12 +357,15 @@ describe('defineProxy', () => {
     expect(result).toBe(123)
   })
 
-  test('should log message and event messages when debug is enabled', async () => {
+  test('should log event traffic by default without duplicating sendMessage', async () => {
     const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {})
     const eventHub = new EventHub()
 
+    const logger = createLogger()
+
     const providerAdapter: Adapter = {
       name: 'provider-test',
+      logger,
       sendMessage: (message) => eventHub.emit('provider-to-injector', message),
       onMessage: (callback) => {
         eventHub.on('injector-to-provider', callback)
@@ -372,6 +375,7 @@ describe('defineProxy', () => {
 
     const injectorAdapter: Adapter = {
       name: 'injector-test',
+      logger,
       sendMessage: (message) => eventHub.emit('injector-to-provider', message),
       onMessage: (callback) => {
         eventHub.on('provider-to-injector', callback)
@@ -381,7 +385,6 @@ describe('defineProxy', () => {
 
     const [provide, inject] = defineProxy(() => ({ getValue: () => 42 }), {
       readinessCheck: false,
-      debug: true,
     })
 
     try {
@@ -389,25 +392,7 @@ describe('defineProxy', () => {
       const proxy = inject(injectorAdapter)
 
       await expect(proxy.getValue()).resolves.toBe(42)
-      expect(debugSpy).toHaveBeenCalledWith(
-        '%ccomctx:message%c %cinjector%c %csendMessage%c %capply%c',
-        'color: #0ea5e9',
-        '',
-        'color: #0891b2',
-        '',
-        'color: #f97316',
-        '',
-        'color: #2563eb',
-        '',
-        expect.objectContaining({
-          sender: expect.objectContaining({
-            type: MESSAGE_SENDER_TYPE.INJECTOR,
-            name: 'injector-test',
-          }),
-          type: MESSAGE_TYPE.APPLY,
-          path: ['getValue'],
-        }),
-      )
+      expect(debugSpy).toHaveBeenCalledTimes(4)
       expect(debugSpy).toHaveBeenCalledWith(
         '%ccomctx:event%c %cinjector%c %csendMessage%c %capply%c',
         'color: #fff; background: #0ea5e9; border-radius: 3px; padding: 1px 4px;',
@@ -425,45 +410,6 @@ describe('defineProxy', () => {
           }),
           type: MESSAGE_TYPE.APPLY,
           path: ['getValue'],
-        }),
-      )
-      expect(debugSpy).toHaveBeenCalledWith(
-        '%ccomctx:message%c %cprovider%c %conMessage%c %capply%c',
-        'color: #0ea5e9',
-        '',
-        'color: #8b5cf6',
-        '',
-        'color: #22c55e',
-        '',
-        'color: #2563eb',
-        '',
-        expect.objectContaining({
-          sender: expect.objectContaining({
-            type: MESSAGE_SENDER_TYPE.INJECTOR,
-            name: 'injector-test',
-          }),
-          type: MESSAGE_TYPE.APPLY,
-          path: ['getValue'],
-        }),
-      )
-      expect(debugSpy).toHaveBeenCalledWith(
-        '%ccomctx:message%c %cprovider%c %csendMessage%c %capply%c',
-        'color: #0ea5e9',
-        '',
-        'color: #8b5cf6',
-        '',
-        'color: #f97316',
-        '',
-        'color: #2563eb',
-        '',
-        expect.objectContaining({
-          sender: expect.objectContaining({
-            type: MESSAGE_SENDER_TYPE.PROVIDER,
-            name: 'provider-test',
-          }),
-          type: MESSAGE_TYPE.APPLY,
-          path: ['getValue'],
-          data: 42,
         }),
       )
       expect(debugSpy).toHaveBeenCalledWith(
@@ -486,12 +432,12 @@ describe('defineProxy', () => {
         }),
       )
       expect(debugSpy).toHaveBeenCalledWith(
-        '%ccomctx:message%c %cinjector%c %conMessage%c %capply%c',
-        'color: #0ea5e9',
+        '%ccomctx:event%c %cprovider%c %csendMessage%c %capply%c',
+        'color: #fff; background: #0ea5e9; border-radius: 3px; padding: 1px 4px;',
         '',
-        'color: #0891b2',
+        'color: #fff; background: #8b5cf6; border-radius: 3px; padding: 1px 4px;',
         '',
-        'color: #22c55e',
+        'color: #fff; background: #f97316; border-radius: 3px; padding: 1px 4px;',
         '',
         'color: #2563eb',
         '',
@@ -525,17 +471,23 @@ describe('defineProxy', () => {
           data: 42,
         }),
       )
+      expect(debugSpy.mock.calls.some(([format]) => String(format).includes('comctx:debug'))).toBe(
+        false,
+      )
     } finally {
       debugSpy.mockRestore()
     }
   })
 
-  test('should log event onMessage actor instead of message sender', async () => {
+  test('should log onMessage actor instead of message sender for ping/pong at debug level', async () => {
     const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {})
     const eventHub = new EventHub()
 
+    const logger = createLogger({ level: 'debug' })
+
     const providerAdapter: Adapter = {
       name: 'provider-test',
+      logger,
       sendMessage: (message) => eventHub.emit('provider-to-injector', message),
       onMessage: (callback) => {
         eventHub.on('injector-to-provider', callback)
@@ -545,6 +497,7 @@ describe('defineProxy', () => {
 
     const injectorAdapter: Adapter = {
       name: 'injector-test',
+      logger,
       sendMessage: (message) => eventHub.emit('injector-to-provider', message),
       onMessage: (callback) => {
         eventHub.on('provider-to-injector', callback)
@@ -555,7 +508,6 @@ describe('defineProxy', () => {
     const [provide, inject] = defineProxy(() => ({ getValue: () => 42 }), {
       readinessInterval: 10,
       readinessTimeout: 100,
-      debug: true,
     })
 
     try {
@@ -564,7 +516,7 @@ describe('defineProxy', () => {
 
       await expect(proxy.getValue()).resolves.toBe(42)
       expect(debugSpy).toHaveBeenCalledWith(
-        '%ccomctx:message%c %cprovider%c %conMessage%c %cping%c',
+        '%ccomctx:debug%c %cprovider%c %conMessage%c %cping%c',
         'color: #0ea5e9',
         '',
         'color: #8b5cf6',
@@ -600,7 +552,7 @@ describe('defineProxy', () => {
         }),
       )
       expect(debugSpy).toHaveBeenCalledWith(
-        '%ccomctx:message%c %cinjector%c %conMessage%c %cpong%c',
+        '%ccomctx:debug%c %cinjector%c %conMessage%c %cpong%c',
         'color: #0ea5e9',
         '',
         'color: #0891b2',
@@ -640,12 +592,15 @@ describe('defineProxy', () => {
     }
   })
 
-  test('should filter debug logs by event level', async () => {
+  test('should filter logs to event level when level is event', async () => {
     const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {})
     const eventHub = new EventHub()
 
+    const logger = createLogger({ level: 'event' })
+
     const providerAdapter: Adapter = {
       name: 'provider-test',
+      logger,
       sendMessage: (message) => eventHub.emit('provider-to-injector', message),
       onMessage: (callback) => {
         eventHub.on('injector-to-provider', callback)
@@ -655,6 +610,7 @@ describe('defineProxy', () => {
 
     const injectorAdapter: Adapter = {
       name: 'injector-test',
+      logger,
       sendMessage: (message) => eventHub.emit('injector-to-provider', message),
       onMessage: (callback) => {
         eventHub.on('provider-to-injector', callback)
@@ -664,7 +620,6 @@ describe('defineProxy', () => {
 
     const [provide, inject] = defineProxy(() => ({ getValue: () => 42 }), {
       readinessCheck: false,
-      debug: 'event',
     })
 
     try {
@@ -691,20 +646,23 @@ describe('defineProxy', () => {
           path: ['getValue'],
         }),
       )
-      expect(
-        debugSpy.mock.calls.some(([format]) => String(format).includes('comctx:message')),
-      ).toBe(false)
+      expect(debugSpy.mock.calls.some(([format]) => String(format).includes('comctx:debug'))).toBe(
+        false,
+      )
     } finally {
       debugSpy.mockRestore()
     }
   })
 
-  test('should filter debug logs by message level', async () => {
+  test('should include both debug and event logs without duplicate sendMessage at debug level', async () => {
     const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {})
     const eventHub = new EventHub()
 
+    const logger = createLogger({ level: 'debug' })
+
     const providerAdapter: Adapter = {
       name: 'provider-test',
+      logger,
       sendMessage: (message) => eventHub.emit('provider-to-injector', message),
       onMessage: (callback) => {
         eventHub.on('injector-to-provider', callback)
@@ -714,6 +672,7 @@ describe('defineProxy', () => {
 
     const injectorAdapter: Adapter = {
       name: 'injector-test',
+      logger,
       sendMessage: (message) => eventHub.emit('injector-to-provider', message),
       onMessage: (callback) => {
         eventHub.on('provider-to-injector', callback)
@@ -723,7 +682,6 @@ describe('defineProxy', () => {
 
     const [provide, inject] = defineProxy(() => ({ getValue: () => 42 }), {
       readinessCheck: false,
-      debug: 'message',
     })
 
     try {
@@ -731,13 +689,14 @@ describe('defineProxy', () => {
       const proxy = inject(injectorAdapter)
 
       await expect(proxy.getValue()).resolves.toBe(42)
+      expect(debugSpy).toHaveBeenCalledTimes(6)
       expect(debugSpy).toHaveBeenCalledWith(
-        '%ccomctx:message%c %cinjector%c %csendMessage%c %capply%c',
+        '%ccomctx:debug%c %cprovider%c %conMessage%c %capply%c',
         'color: #0ea5e9',
         '',
-        'color: #0891b2',
+        'color: #8b5cf6',
         '',
-        'color: #f97316',
+        'color: #22c55e',
         '',
         'color: #2563eb',
         '',
@@ -750,9 +709,31 @@ describe('defineProxy', () => {
           path: ['getValue'],
         }),
       )
-      expect(debugSpy.mock.calls.some(([format]) => String(format).includes('comctx:event'))).toBe(
-        false,
+      expect(debugSpy).toHaveBeenCalledWith(
+        '%ccomctx:event%c %cinjector%c %csendMessage%c %capply%c',
+        'color: #fff; background: #0ea5e9; border-radius: 3px; padding: 1px 4px;',
+        '',
+        'color: #fff; background: #0891b2; border-radius: 3px; padding: 1px 4px;',
+        '',
+        'color: #fff; background: #f97316; border-radius: 3px; padding: 1px 4px;',
+        '',
+        'color: #2563eb',
+        '',
+        expect.objectContaining({
+          sender: expect.objectContaining({
+            type: MESSAGE_SENDER_TYPE.INJECTOR,
+            name: 'injector-test',
+          }),
+          type: MESSAGE_TYPE.APPLY,
+          path: ['getValue'],
+        }),
       )
+      expect(
+        debugSpy.mock.calls.some(
+          ([format]) =>
+            String(format).includes('comctx:debug') && String(format).includes('sendMessage'),
+        ),
+      ).toBe(false)
     } finally {
       debugSpy.mockRestore()
     }
@@ -998,5 +979,101 @@ describe('defineProxy', () => {
     const proxy = inject(injectorAdapter)
     await expect(proxy.getValue()).rejects.toThrow('ping transport failed')
     expect(offSpy).toHaveBeenCalledTimes(2)
+  })
+
+  test('should support per-adapter custom loggers and stay silent on adapters without logger', async () => {
+    const eventHub = new EventHub()
+    const providerRecords: LogRecord[] = []
+    const injectorRecords: LogRecord[] = []
+
+    const providerAdapter: Adapter = {
+      name: 'provider-custom',
+      logger: (record) => providerRecords.push(record),
+      sendMessage: (message) => eventHub.emit('provider-to-injector', message),
+      onMessage: (callback) => {
+        eventHub.on('injector-to-provider', callback)
+        return () => eventHub.off('injector-to-provider', callback)
+      },
+    }
+
+    const injectorAdapter: Adapter = {
+      name: 'injector-custom',
+      logger: (record) => injectorRecords.push(record),
+      sendMessage: (message) => eventHub.emit('injector-to-provider', message),
+      onMessage: (callback) => {
+        eventHub.on('provider-to-injector', callback)
+        return () => eventHub.off('provider-to-injector', callback)
+      },
+    }
+
+    const [provide, inject] = defineProxy(() => ({ getValue: () => 42 }), {
+      readinessCheck: false,
+    })
+
+    provide(providerAdapter)
+    const proxy = inject(injectorAdapter)
+    await expect(proxy.getValue()).resolves.toBe(42)
+
+    expect(providerRecords.length).toBeGreaterThan(0)
+    expect(injectorRecords.length).toBeGreaterThan(0)
+    expect(providerRecords.every((record) => record.actor === MESSAGE_SENDER_TYPE.PROVIDER)).toBe(
+      true,
+    )
+    expect(injectorRecords.every((record) => record.actor === MESSAGE_SENDER_TYPE.INJECTOR)).toBe(
+      true,
+    )
+    expect(injectorRecords).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: 'event',
+          method: 'sendMessage',
+          actor: MESSAGE_SENDER_TYPE.INJECTOR,
+          message: expect.objectContaining({ type: MESSAGE_TYPE.APPLY, path: ['getValue'] }),
+        }),
+      ]),
+    )
+    expect(providerRecords).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          level: 'event',
+          method: 'onMessage',
+          actor: MESSAGE_SENDER_TYPE.PROVIDER,
+          message: expect.objectContaining({ type: MESSAGE_TYPE.APPLY, path: ['getValue'] }),
+        }),
+      ]),
+    )
+
+    // Single-side logging: only provider logs, injector stays silent
+    const singleSideHub = new EventHub()
+    const onlyProviderRecords: LogRecord[] = []
+    const debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {})
+    try {
+      const [provideSingle, injectSingle] = defineProxy(() => ({ getValue: () => 7 }), {
+        readinessCheck: false,
+      })
+      provideSingle({
+        logger: (record) => onlyProviderRecords.push(record),
+        sendMessage: (message) => singleSideHub.emit('p2i', message),
+        onMessage: (cb) => {
+          singleSideHub.on('i2p', cb)
+          return () => singleSideHub.off('i2p', cb)
+        },
+      })
+      const silentProxy = injectSingle({
+        sendMessage: (message) => singleSideHub.emit('i2p', message),
+        onMessage: (cb) => {
+          singleSideHub.on('p2i', cb)
+          return () => singleSideHub.off('p2i', cb)
+        },
+      })
+      await expect(silentProxy.getValue()).resolves.toBe(7)
+      expect(onlyProviderRecords.length).toBeGreaterThan(0)
+      expect(
+        onlyProviderRecords.every((record) => record.actor === MESSAGE_SENDER_TYPE.PROVIDER),
+      ).toBe(true)
+      expect(debugSpy).not.toHaveBeenCalled()
+    } finally {
+      debugSpy.mockRestore()
+    }
   })
 })

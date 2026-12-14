@@ -17,7 +17,7 @@ import { defineProxy } from 'comctx'
 import { Counter } from './shared'
 
 export const [provideCounter] = defineProxy(() => new Counter(), {
-  namespace: '__comctx-example__'
+  namespace: '__comctx-example__',
 })
 ```
 
@@ -29,7 +29,7 @@ import type { Counter } from './shared'
 
 // Since the injector side is a virtual proxy that doesn't actually run, we can pass an empty object
 export const [, injectCounter] = defineProxy(() => ({}) as Counter, {
-  namespace: '__comctx-example__'
+  namespace: '__comctx-example__',
 })
 ```
 
@@ -50,7 +50,7 @@ class AiService {
   async translate(text: string, targetLanguage: string) {
     const result = await streamText({
       model: openai('gpt-4o-mini'),
-      prompt: `Translate to ${targetLanguage}:\n${text}`
+      prompt: `Translate to ${targetLanguage}:\n${text}`,
     })
     return result.textStream
   }
@@ -58,7 +58,7 @@ class AiService {
 
 export const [provideAi, injectAi] = defineProxy(() => new AiService(), {
   namespace: '__worker-transfer-example__',
-  transfer: true
+  transfer: true,
 })
 
 const ai = injectAi(adapter)
@@ -86,30 +86,39 @@ export default class TransferAdapter implements Adapter {
 
 ## Debug Logging
 
-Use `debug` when validating an adapter or investigating cross-context flow:
+Configure `logger` on an `Adapter` with `createLogger` when validating an adapter or investigating cross-context flow:
 
 ```ts
-export const [provideCounter, injectCounter] = defineProxy(() => new Counter(), {
-  namespace: '__comctx-example__',
-  debug: import.meta.env.DEV
-})
+import { createLogger, type Adapter, type OnMessage, type SendMessage } from 'comctx'
+
+export class WorkerAdapter implements Adapter {
+  logger = import.meta.env.DEV ? createLogger() : undefined
+
+  sendMessage: SendMessage = (message, transfer) => {
+    // ...
+  }
+
+  onMessage: OnMessage = (callback) => {
+    // ...
+  }
+}
 ```
 
-For focused output, use a debug level:
+For verbose adapter troubleshooting, set `level: 'debug'`:
 
 ```ts
-debug: 'event'
+logger = createLogger({ level: 'debug' })
 ```
 
-Debug levels:
+Log levels:
 
-- `true` logs both message and event output.
-- `message` logs adapter-level message flow.
-- `event` logs effective Comctx events.
+- `createLogger()` (default `'event'`) logs matched Comctx event `sendMessage` and `onMessage` traffic.
+- `createLogger({ level: 'debug' })` logs `'event'` records plus raw pre-filter incoming `onMessage` frames.
+- You can also assign a custom `(record: LogRecord) => void` function directly to `adapter.logger`.
 
-`comctx:message` entries show messages observed by the adapter. They are useful when checking adapter wiring, but they can be noisy because one message can be seen by multiple listeners.
+`comctx:event` entries show matched cross-context event traffic routed into send or receive handling.
 
-`comctx:event` entries show messages accepted by Comctx and routed into send or receive handling. Use this level when you only want to see the effective cross-context flow.
+`comctx:debug` entries show raw incoming messages observed by the adapter before filtering. They are useful when checking adapter wiring and diagnosing dropped messages.
 
 ## Prefer comlink-style APIs? Or migrating from Comlink?
 
@@ -118,19 +127,14 @@ Debug levels:
 ### `comlink.ts`
 
 ```ts title="comlink.ts"
-import {
-  defineProxy,
-  type Adapter,
-  type OnMessage,
-  type SendMessage
-} from 'comctx'
+import { defineProxy, type Adapter, type OnMessage, type SendMessage } from 'comctx'
 
 type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'>
 
 class WorkerAdapter implements Adapter {
   constructor(
     private worker: WorkerEndpoint,
-    public name?: string
+    public name?: string,
   ) {}
 
   sendMessage: SendMessage = (message, transfer) => {
@@ -148,7 +152,7 @@ export function wrap<T extends object>(worker: Worker) {
   const [, inject] = defineProxy(() => ({}) as T, {
     namespace: '__comlink_like__',
     readinessCheck: false,
-    transfer: true
+    transfer: true,
   })
 
   return inject(new WorkerAdapter(worker))
@@ -158,7 +162,7 @@ export function expose<T extends object>(target: T) {
   const [provide] = defineProxy(() => target, {
     namespace: '__comlink_like__',
     readinessCheck: false,
-    transfer: true
+    transfer: true,
   })
 
   provide(new WorkerAdapter(self))
@@ -173,7 +177,7 @@ import { expose } from './comlink'
 const api = {
   async increment(value: number) {
     return value + 1
-  }
+  },
 }
 
 expose(api)
@@ -188,7 +192,7 @@ import { wrap } from './comlink'
 import type { WorkerAPI } from './worker'
 
 const worker = new Worker(new URL('./worker.ts', import.meta.url), {
-  type: 'module'
+  type: 'module',
 })
 
 const api = wrap<WorkerAPI>(worker)

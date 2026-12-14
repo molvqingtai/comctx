@@ -9,6 +9,7 @@ import {
   MessageMeta,
   MessageSenderType,
 } from './protocol'
+import type { Logger, LogLevel } from '@/utils/createLogger'
 
 const PROXY_MARKER = Symbol('PROXY_MARKER')
 
@@ -27,8 +28,16 @@ export type OnMessage<T extends MessageMeta = MessageMeta> = (
 
 export interface Adapter<T extends MessageMeta = MessageMeta> {
   name?: string
+  logger?: Logger
   sendMessage: SendMessage<T>
   onMessage: OnMessage<T>
+}
+
+type InternalAdapter = Omit<Adapter, 'logger' | 'onMessage'> & {
+  onMessage: (
+    callback: (message: Message) => void,
+    match?: (message: Message) => boolean,
+  ) => MaybePromise<OffMessage | void>
 }
 
 export type Context<T extends Record<string, any> = Record<string, any>> = (...args: any[]) => T
@@ -40,26 +49,6 @@ export interface Options {
   readinessTimeout?: number
   responseTimeout?: number
   transfer?: boolean
-  debug?: boolean | DebugLevel
-}
-
-export type DebugLevel = 'message' | 'event'
-
-type DebugMethod = 'sendMessage' | 'onMessage'
-
-type DebugLogOptions = {
-  level: DebugLevel
-  method: DebugMethod
-  message: Message
-  actor?: MessageSenderType
-}
-
-type DebugAdapter = Adapter & {
-  debugLog?: (options: DebugLogOptions) => void
-}
-
-type DebugOptions = Required<Options> & {
-  actor?: MessageSenderType
 }
 
 export const isProxy = (target: any) => {
@@ -70,29 +59,19 @@ export const isProxy = (target: any) => {
   )
 }
 
-const readinessCheck = async (adapter: DebugAdapter, options: Required<Options>) => {
+const readinessCheck = async (adapter: InternalAdapter, options: Required<Options>) => {
   const { promise, resolve, reject } = Promise.withResolvers<void>()
   const offMessages = new Set<OffMessage>()
 
   const clearReadinessInterval = setIntervalImmediate(async () => {
     try {
       const messageId = uuid()
-      const offMessage = await adapter.onMessage((message) => {
-        const _message = message as Message
-        if (_message.namespace !== options.namespace) return
-        if (_message.sender.type !== MESSAGE_SENDER_TYPE.PROVIDER) return
-        if (_message.type !== MESSAGE_TYPE.PONG) return
-        if (_message.id !== messageId) return
-        adapter.debugLog?.({
-          level: 'event',
-          method: 'onMessage',
-          message: _message,
-          actor: MESSAGE_SENDER_TYPE.INJECTOR,
-        })
-        resolve()
-      })
+      const offMessage = await adapter.onMessage(
+        () => resolve(),
+        (message) => message.type === MESSAGE_TYPE.PONG && message.id === messageId,
+      )
 
-      offMessage && offMessages.add(offMessage)
+      if (offMessage) offMessages.add(offMessage)
 
       const pingMessage: Message = {
         type: MESSAGE_TYPE.PING,
@@ -103,7 +82,6 @@ const readinessCheck = async (adapter: DebugAdapter, options: Required<Options>)
         namespace: options.namespace,
         timeStamp: Date.now(),
       }
-      adapter.debugLog?.({ level: 'event', method: 'sendMessage', message: pingMessage })
       await adapter.sendMessage(pingMessage, [])
     } catch (error) {
       reject(error)
@@ -123,7 +101,7 @@ const readinessCheck = async (adapter: DebugAdapter, options: Required<Options>)
   })
 }
 
-const withCheckMessage = (adapter: Adapter): Adapter => ({
+const withCheckMessage = (adapter: Adapter): InternalAdapter => ({
   name: adapter.name,
   sendMessage: (message, transfer) => {
     return adapter.sendMessage(message, transfer)
@@ -131,210 +109,180 @@ const withCheckMessage = (adapter: Adapter): Adapter => ({
   onMessage: (callback) => {
     return adapter.onMessage((message) => {
       if (!checkMessage(message)) return
+      return callback(message as Message)
+    })
+  },
+})
+
+const withExtractTransfer = (
+  adapter: InternalAdapter,
+  options: Required<Options>,
+): InternalAdapter => {
+  if (!options.transfer) return adapter
+  return {
+    ...adapter,
+    sendMessage: (message) => adapter.sendMessage(message, extractTransfer(message)),
+  }
+}
+
+const withCheckEvent = (
+  adapter: InternalAdapter,
+  options: Required<Options>,
+  actor: MessageSenderType,
+): InternalAdapter => ({
+  ...adapter,
+  onMessage: (callback, match) => {
+    return adapter.onMessage((message) => {
+      if (message.namespace !== options.namespace) return
+      if (message.sender.type === actor) return
+      if (match && !match(message)) return
       return callback(message)
     })
   },
 })
 
-const withExtractTransfer = (adapter: Adapter, options: Required<Options>): Adapter => ({
-  name: adapter.name,
-  sendMessage: (message, transfer) => {
-    return adapter.sendMessage(message, options.transfer ? extractTransfer(message) : transfer)
-  },
-  onMessage: (callback) => {
-    return adapter.onMessage(callback)
-  },
-})
-
-const withDebugLogger = (adapter: Adapter, options: DebugOptions): DebugAdapter => {
-  const primaryLabelStyle = {
-    message: 'color: #fff; background: #0ea5e9; border-radius: 3px; padding: 1px 4px;',
-    event: 'color: #fff; background: #0ea5e9; border-radius: 3px; padding: 1px 4px;',
-    [MESSAGE_SENDER_TYPE.PROVIDER]:
-      'color: #fff; background: #8b5cf6; border-radius: 3px; padding: 1px 4px;',
-    [MESSAGE_SENDER_TYPE.INJECTOR]:
-      'color: #fff; background: #0891b2; border-radius: 3px; padding: 1px 4px;',
-    sendMessage: 'color: #fff; background: #f97316; border-radius: 3px; padding: 1px 4px;',
-    onMessage: 'color: #fff; background: #22c55e; border-radius: 3px; padding: 1px 4px;',
-  }
-  const secondaryLabelStyle = {
-    message: 'color: #0ea5e9',
-    event: 'color: #0ea5e9',
-    [MESSAGE_SENDER_TYPE.PROVIDER]: 'color: #8b5cf6',
-    [MESSAGE_SENDER_TYPE.INJECTOR]: 'color: #0891b2',
-    sendMessage: 'color: #f97316',
-    onMessage: 'color: #22c55e',
-  }
-  const primaryMessageStyle = {
-    [MESSAGE_TYPE.APPLY]: 'color: #2563eb',
-    [MESSAGE_TYPE.CALLBACK]: 'color: #a855f7',
-    [MESSAGE_TYPE.PING]: 'color: #eab308',
-    [MESSAGE_TYPE.PONG]: 'color: #14b8a6',
-  }
-  const secondaryMessageStyle = {
-    [MESSAGE_TYPE.APPLY]: 'color: #2563eb',
-    [MESSAGE_TYPE.CALLBACK]: 'color: #a855f7',
-    [MESSAGE_TYPE.PING]: 'color: #eab308',
-    [MESSAGE_TYPE.PONG]: 'color: #14b8a6',
-  }
-
-  const debugLog = ({ level, method, message, actor = message.sender.type }: DebugLogOptions) => {
-    const labelStyle = level === 'message' ? secondaryLabelStyle : primaryLabelStyle
-    const messageStyle = level === 'message' ? secondaryMessageStyle : primaryMessageStyle
-    const shouldDebugLog = options.debug === true || level === options.debug
-    shouldDebugLog &&
-      console.debug(
-        `%ccomctx:${level}%c %c${actor}%c %c${method}%c %c${message.type}%c`,
-        labelStyle[level],
-        '',
-        labelStyle[actor],
-        '',
-        labelStyle[method],
-        '',
-        messageStyle[message.type],
-        '',
-        message,
-      )
-  }
+const withLogger = (
+  adapter: InternalAdapter,
+  level: LogLevel,
+  actor: MessageSenderType,
+  logger?: Logger,
+): InternalAdapter => {
+  if (!logger) return adapter
 
   return {
-    name: adapter.name,
-    sendMessage: (message, transfer) => {
-      debugLog({ level: 'message', method: 'sendMessage', message })
-      return adapter.sendMessage(message, transfer)
-    },
-    onMessage: (callback) => {
+    ...adapter,
+    sendMessage:
+      level === 'event'
+        ? (message, transfer) => {
+            logger({ level, method: 'sendMessage', message, actor })
+            return adapter.sendMessage(message, transfer)
+          }
+        : adapter.sendMessage,
+    onMessage: (callback, match) => {
       return adapter.onMessage((message) => {
-        const _message = message as Message
-        debugLog({
-          level: 'message',
-          method: 'onMessage',
-          message: _message,
-          actor: options.actor,
-        })
+        logger({ level, method: 'onMessage', message, actor })
         return callback(message)
-      })
+      }, match)
     },
-    debugLog,
   }
 }
 
-const withReadinessCheck = (adapter: DebugAdapter, options: Required<Options>): DebugAdapter => ({
-  name: adapter.name,
-  sendMessage: async (message, transfer) => {
-    if (
-      options.readinessCheck &&
-      message.sender.type === MESSAGE_SENDER_TYPE.INJECTOR &&
-      message.type === MESSAGE_TYPE.APPLY
-    ) {
-      await readinessCheck(adapter, options)
-    }
+const withReadinessCheck = (
+  adapter: InternalAdapter,
+  options: Required<Options>,
+): InternalAdapter => {
+  if (!options.readinessCheck) return adapter
+  return {
+    ...adapter,
+    sendMessage: async (message, transfer) => {
+      if (
+        message.sender.type === MESSAGE_SENDER_TYPE.INJECTOR &&
+        message.type === MESSAGE_TYPE.APPLY
+      ) {
+        await readinessCheck(adapter, options)
+      }
+      return adapter.sendMessage(message, transfer)
+    },
+  }
+}
 
-    adapter.debugLog?.({ level: 'event', method: 'sendMessage', message })
-    return adapter.sendMessage(message, transfer)
-  },
-  onMessage: (callback) => {
-    return adapter.onMessage(callback)
-  },
-  debugLog: adapter.debugLog,
-})
-
-const composeAdapter = (adapter: Adapter, options: DebugOptions) => {
+const composeAdapter = (adapter: Adapter, options: Required<Options>, actor: MessageSenderType) => {
   return withReadinessCheck(
-    withDebugLogger(withExtractTransfer(withCheckMessage(adapter), options), options),
+    withLogger(
+      withCheckEvent(
+        withLogger(
+          withExtractTransfer(withCheckMessage(adapter), options),
+          'debug',
+          actor,
+          adapter.logger,
+        ),
+        options,
+        actor,
+      ),
+      'event',
+      actor,
+      adapter.logger,
+    ),
     options,
   )
 }
 
 const createProvide = <T extends Record<string, any>>(
   target: T,
-  adapter: DebugAdapter,
+  adapter: InternalAdapter,
   options: Required<Options>,
 ) => {
-  adapter.onMessage(async (message) => {
-    const _message = message as Message
-    if (_message.namespace !== options.namespace) return
-    if (_message.sender.type !== MESSAGE_SENDER_TYPE.INJECTOR) return
-
-    switch (_message!.type) {
-      case MESSAGE_TYPE.PING: {
-        adapter.debugLog?.({
-          level: 'event',
-          method: 'onMessage',
-          message: _message,
-          actor: MESSAGE_SENDER_TYPE.PROVIDER,
-        })
-        const pongMessage: Message = {
-          type: MESSAGE_TYPE.PONG,
-          sender: { type: MESSAGE_SENDER_TYPE.PROVIDER, name: adapter.name },
-          id: _message.id,
-          path: _message.path,
-          meta: _message.meta,
-          namespace: options.namespace,
-          timeStamp: Date.now(),
+  adapter.onMessage(
+    async (message) => {
+      switch (message.type) {
+        case MESSAGE_TYPE.PING: {
+          const pongMessage: Message = {
+            type: MESSAGE_TYPE.PONG,
+            sender: { type: MESSAGE_SENDER_TYPE.PROVIDER, name: adapter.name },
+            id: message.id,
+            path: message.path,
+            meta: message.meta,
+            namespace: options.namespace,
+            timeStamp: Date.now(),
+          }
+          adapter.sendMessage(pongMessage, [])
+          break
         }
-        adapter.sendMessage(pongMessage, [])
-        break
-      }
-      case MESSAGE_TYPE.APPLY: {
-        adapter.debugLog?.({
-          level: 'event',
-          method: 'onMessage',
-          message: _message,
-          actor: MESSAGE_SENDER_TYPE.PROVIDER,
-        })
-        try {
-          const mapArgs = _message.args?.map((arg) => {
-            if (_message.callbackIds?.includes(arg)) {
-              return (...args: any[]) => {
-                const callbackMessage: Message = {
-                  type: MESSAGE_TYPE.CALLBACK,
-                  sender: { type: MESSAGE_SENDER_TYPE.PROVIDER, name: adapter.name },
-                  id: arg,
-                  path: _message.path,
-                  meta: _message.meta,
-                  data: args,
-                  namespace: options.namespace,
-                  timeStamp: Date.now(),
+        case MESSAGE_TYPE.APPLY: {
+          let data: any
+          let error: string | undefined
+          try {
+            const mapArgs = message.args?.map((arg) => {
+              if (message.callbackIds?.includes(arg)) {
+                return (...args: any[]) => {
+                  const callbackMessage: Message = {
+                    type: MESSAGE_TYPE.CALLBACK,
+                    sender: { type: MESSAGE_SENDER_TYPE.PROVIDER, name: adapter.name },
+                    id: arg,
+                    path: message.path,
+                    meta: message.meta,
+                    data: args,
+                    namespace: options.namespace,
+                    timeStamp: Date.now(),
+                  }
+                  adapter.sendMessage(callbackMessage, [])
                 }
-                adapter.sendMessage(callbackMessage, [])
+              } else {
+                return arg
               }
-            } else {
-              return arg
-            }
-          })
-          // @ts-expect-error: initial write
-          _message.data = await _message.path.reduce(
-            (that, key, index, path) =>
-              index === path.length - 1 ? that[key](...(mapArgs ?? [])) : that[key],
-            target,
-          )
-        } catch (error) {
-          // @ts-expect-error: initial write
-          _message.error = (error as Error).message
+            })
+            data = await message.path.reduce(
+              (that, key, index, path) =>
+                index === path.length - 1 ? that[key](...(mapArgs ?? [])) : that[key],
+              target,
+            )
+          } catch (err) {
+            error = (err as Error).message
+          }
+          const responseMessage: Message = {
+            type: MESSAGE_TYPE.APPLY,
+            sender: { type: MESSAGE_SENDER_TYPE.PROVIDER, name: adapter.name },
+            id: message.id,
+            path: message.path,
+            data,
+            error,
+            meta: message.meta,
+            namespace: options.namespace,
+            timeStamp: Date.now(),
+          }
+          adapter.sendMessage(responseMessage, [])
+          break
         }
-        const responseMessage: Message = {
-          type: MESSAGE_TYPE.APPLY,
-          sender: { type: MESSAGE_SENDER_TYPE.PROVIDER, name: adapter.name },
-          id: _message.id,
-          path: _message.path,
-          data: _message.data,
-          error: _message.error,
-          meta: _message.meta,
-          namespace: options.namespace,
-          timeStamp: Date.now(),
-        }
-        adapter.sendMessage(responseMessage, [])
-        break
       }
-    }
-  })
+    },
+    (message) => message.type === MESSAGE_TYPE.PING || message.type === MESSAGE_TYPE.APPLY,
+  )
   return target
 }
 
 const createInject = <T extends Record<string, any>>(
   source: T,
-  adapter: DebugAdapter,
+  adapter: InternalAdapter,
   options: Required<Options>,
 ) => {
   const createProxy = (target: T, path: string[]) => {
@@ -385,40 +333,23 @@ const createInject = <T extends Record<string, any>>(
             if (typeof arg === 'function') {
               const callbackId = uuid()
               callbackIds.push(callbackId)
-              adapter.onMessage((message) => {
-                const _message = message as Message
-                if (_message.namespace !== options.namespace) return
-                if (_message.sender.type !== MESSAGE_SENDER_TYPE.PROVIDER) return
-                if (_message.type !== MESSAGE_TYPE.CALLBACK) return
-                if (_message.id !== callbackId) return
-                adapter.debugLog?.({
-                  level: 'event',
-                  method: 'onMessage',
-                  message: _message,
-                  actor: MESSAGE_SENDER_TYPE.INJECTOR,
-                })
-                arg(..._message.data)
-              })
+              adapter.onMessage(
+                (message) => arg(...message.data),
+                (message) => message.type === MESSAGE_TYPE.CALLBACK && message.id === callbackId,
+              )
               return callbackId
             } else {
               return arg
             }
           })
 
-          offMessage = await adapter.onMessage((message) => {
-            const _message = message as Message
-            if (_message.namespace !== options.namespace) return
-            if (_message.sender.type !== MESSAGE_SENDER_TYPE.PROVIDER) return
-            if (_message.type !== MESSAGE_TYPE.APPLY) return
-            if (_message.id !== messageId) return
-            adapter.debugLog?.({
-              level: 'event',
-              method: 'onMessage',
-              message: _message,
-              actor: MESSAGE_SENDER_TYPE.INJECTOR,
-            })
-            _message.error ? reject(new Error(_message.error)) : resolve(_message.data)
-          })
+          offMessage = await adapter.onMessage(
+            (message) => {
+              if (message.error) reject(new Error(message.error))
+              else resolve(message.data)
+            },
+            (message) => message.type === MESSAGE_TYPE.APPLY && message.id === messageId,
+          )
 
           const applyMessage: Message = {
             type: MESSAGE_TYPE.APPLY,
@@ -464,10 +395,7 @@ const provideProxy = <T extends Context>(context: T, options: Required<Options>)
   return <M extends MessageMeta = MessageMeta>(adapter: Adapter<M>, ...args: Parameters<T>) =>
     createProvide(
       context(...args) as ReturnType<T>,
-      composeAdapter(adapter as unknown as Adapter, {
-        ...options,
-        actor: MESSAGE_SENDER_TYPE.PROVIDER,
-      }),
+      composeAdapter(adapter as unknown as Adapter, options, MESSAGE_SENDER_TYPE.PROVIDER),
       options,
     )
 }
@@ -477,10 +405,7 @@ const injectProxy = <T extends Context>(context: T, options: Required<Options>) 
   return <M extends MessageMeta = MessageMeta>(adapter: Adapter<M>) =>
     createInject(
       {} as ReturnType<T>,
-      composeAdapter(adapter as unknown as Adapter, {
-        ...options,
-        actor: MESSAGE_SENDER_TYPE.INJECTOR,
-      }),
+      composeAdapter(adapter as unknown as Adapter, options, MESSAGE_SENDER_TYPE.INJECTOR),
       options,
     )
 }
@@ -498,7 +423,6 @@ const injectProxy = <T extends Context>(context: T, options: Required<Options>) 
  *   - readinessTimeout: Max wait time for readiness response in milliseconds (default: 1000).
  *   - responseTimeout: Max wait time for a method response in milliseconds after sending the request; 0 disables timeout (default: 0).
  *   - transfer: Whether to use transferable objects for message transfer (default is false).
- *   - debug: Whether to log debug output. Use true for message and event logs, 'message' for adapter-level message logs, and 'event' for effective Comctx event logs (default is false).
  * @returns Returns a tuple containing two elements:
  *   - [0] provideProxy: Accepts an adapter and creates a provider proxy.
  *   - [1] injectProxy: Accepts an adapter and creates an injector proxy.
@@ -516,14 +440,13 @@ const injectProxy = <T extends Context>(context: T, options: Required<Options>) 
  * await math.add(2, 3) // 5
  */
 export const defineProxy = <T extends Context>(context: T, options?: Options) => {
-  const mergedOptions = {
+  const mergedOptions: Required<Options> = {
     namespace: options?.namespace ?? '__comctx__',
     readinessCheck: options?.readinessCheck ?? true,
     readinessInterval: options?.readinessInterval ?? 300,
     readinessTimeout: options?.readinessTimeout ?? 1000,
     responseTimeout: options?.responseTimeout ?? 0,
     transfer: options?.transfer ?? false,
-    debug: options?.debug ?? false,
   }
 
   if (mergedOptions.readinessTimeout <= mergedOptions.readinessInterval) {

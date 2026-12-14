@@ -16,7 +16,6 @@ $ pnpm install comctx
 
 https://github.com/user-attachments/assets/d1601b54-2669-45d7-b1e5-9bbde1186856
 
-
 ## 💡Features
 
 - **Environment Agnostic** - Works across Web Workers, Browser Extensions, iframes, Electron, and more
@@ -60,11 +59,12 @@ class Counter {
 }
 
 export const [provideCounter, injectCounter] = defineProxy(() => new Counter(), {
-  namespace: '__comctx-example__'
+  namespace: '__comctx-example__',
 })
 ```
 
 **Define Adapter**
+
 ```typescript
 import type { Adapter, SendMessage, OnMessage } from 'comctx'
 
@@ -121,27 +121,38 @@ const count = await proxyCounter.getValue()
 
 ## Debug logging
 
-Enable debug output while developing adapters or cross-context flows:
+Enable logging per adapter while developing adapters or cross-context flows using the exported `createLogger` helper:
 
 ```typescript
-const [provideCounter, injectCounter] = defineProxy(() => new Counter(), {
-  namespace: '__comctx-example__',
-  debug: import.meta.env.DEV
-})
+import { createLogger, type Adapter, type OnMessage, type SendMessage } from 'comctx'
+
+class CustomAdapter implements Adapter {
+  name = 'custom-adapter'
+  logger = import.meta.env.DEV ? createLogger() : undefined
+
+  sendMessage: SendMessage = (message, transfer) => {
+    // ...
+  }
+
+  onMessage: OnMessage = (callback) => {
+    // ...
+  }
+}
 ```
 
-**Levels**
+**Options & Custom Loggers**
 
-`debug` accepts:
+`Adapter.logger` accepts:
 
 ```typescript
-debug?: boolean | 'message' | 'event'
+logger?: Logger
 ```
 
-- `false` disables debug output.
-- `true` logs both message and event output.
-- `message` logs adapter-level message flow.
-- `event` logs effective Comctx events.
+- Because `logger` lives on each `Adapter`, different environments (for example Electron main vs renderer, or Worker vs main thread) can configure their own logger or enable logging on one side only.
+- Omit `logger` to disable logging with zero overhead, and `createLogger` is tree-shaken when unused.
+- `createLogger()` (default `level: 'event'`) logs matched Comctx event `sendMessage` and `onMessage` traffic without duplicates.
+- `createLogger({ level: 'debug' })` logs `event` records plus raw pre-filter incoming `onMessage` frames for adapter troubleshooting.
+- Any custom `(record: LogRecord) => void` function can be assigned to `adapter.logger` to integrate with your own logger.
 
 ## 🧩 Advanced Usage
 
@@ -157,7 +168,7 @@ import { defineProxy } from 'comctx'
 import { Counter } from './shared'
 
 export const [provideCounter] = defineProxy(() => new Counter(), {
-  namespace: '__comctx-example__'
+  namespace: '__comctx-example__',
 })
 ```
 
@@ -168,7 +179,7 @@ import type { Counter } from './shared'
 
 // Since the injector side is a virtual proxy that doesn't actually run, we can pass an empty object
 export const [, injectCounter] = defineProxy(() => ({}) as Counter, {
-  namespace: '__comctx-example__'
+  namespace: '__comctx-example__',
 })
 ```
 
@@ -187,7 +198,7 @@ class AiService {
   async translate(text: string, targetLanguage: string) {
     const result = await streamText({
       model: openai('gpt-4o-mini'),
-      prompt: `Translate to ${targetLanguage}:\n${text}`
+      prompt: `Translate to ${targetLanguage}:\n${text}`,
     })
     return result.textStream // ReadableStream is transferable when transfer is enabled
   }
@@ -195,7 +206,7 @@ class AiService {
 
 export const [provideAi, injectAi] = defineProxy(() => new AiService(), {
   namespace: '__worker-transfer-example__',
-  transfer: true // Automatically extract and transfer transferable objects
+  transfer: true, // Automatically extract and transfer transferable objects
 })
 
 // Usage - receive transferred ReadableStream from an AI translation
@@ -227,19 +238,14 @@ export default class TransferAdapter implements Adapter {
 **comlink.ts**
 
 ```typescript
-import {
-  defineProxy,
-  type Adapter,
-  type OnMessage,
-  type SendMessage
-} from 'comctx'
+import { defineProxy, type Adapter, type OnMessage, type SendMessage } from 'comctx'
 
 type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'>
 
 class WorkerAdapter implements Adapter {
   constructor(
     private worker: WorkerEndpoint,
-    public name?: string
+    public name?: string,
   ) {}
 
   sendMessage: SendMessage = (message, transfer) => {
@@ -257,7 +263,7 @@ export function wrap<T extends object>(worker: Worker) {
   const [, inject] = defineProxy(() => ({}) as T, {
     namespace: '__comlink_like__',
     readinessCheck: false,
-    transfer: true
+    transfer: true,
   })
 
   return inject(new WorkerAdapter(worker))
@@ -267,12 +273,13 @@ export function expose<T extends object>(target: T) {
   const [provide] = defineProxy(() => target, {
     namespace: '__comlink_like__',
     readinessCheck: false,
-    transfer: true
+    transfer: true,
   })
 
   provide(new WorkerAdapter(self))
 }
 ```
+
 **worker.ts**
 
 ```typescript
@@ -281,13 +288,14 @@ import { expose } from './comlink'
 const api = {
   async increment(value: number) {
     return value + 1
-  }
+  },
 }
 
 expose(api)
 
 export type WorkerAPI = typeof api
 ```
+
 **main.ts**
 
 ```typescript
@@ -295,7 +303,7 @@ import { wrap } from './comlink'
 import type { WorkerAPI } from './worker'
 
 const worker = new Worker(new URL('./worker.ts', import.meta.url), {
-  type: 'module'
+  type: 'module',
 })
 
 const api = wrap<WorkerAPI>(worker)
@@ -312,6 +320,9 @@ interface Adapter<T extends MessageMeta = MessageMeta> {
   /** Optional adapter name for debug logs and message diagnostics */
   name?: string
 
+  /** Optional per-adapter logger (use `createLogger()` or a custom `Logger`) */
+  logger?: Logger
+
   /** Send a message to the other side */
   sendMessage: (message: Message<T>, transfer: Transferable[]) => MaybePromise<void>
 
@@ -320,7 +331,7 @@ interface Adapter<T extends MessageMeta = MessageMeta> {
 }
 ```
 
-**Note:** [AsyncIterable](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AsyncIterator) is not a  [Transferable](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Transferable_objects) and cannot be sent across workers. Wrap it with [ReadableStream.from](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream/from_static) before returning or sending it so it can be transferred.
+**Note:** [AsyncIterable](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AsyncIterator) is not a [Transferable](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Transferable_objects) and cannot be sent across workers. Wrap it with [ReadableStream.from](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream/from_static) before returning or sending it so it can be transferred.
 
 ## 📖Examples
 
@@ -342,12 +353,15 @@ see: [web-worker-example](https://github.com/molvqingtai/comctx/tree/master/exam
 ```typescript
 import { Adapter, SendMessage, OnMessage } from 'comctx'
 
-export type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'>
+export type WorkerEndpoint = Pick<
+  Worker,
+  'postMessage' | 'addEventListener' | 'removeEventListener'
+>
 
 export default class WorkerAdapter implements Adapter {
   constructor(
     private worker: WorkerEndpoint,
-    public name?: string
+    public name?: string,
   ) {}
 
   sendMessage: SendMessage = (message, transfer) => {
@@ -413,7 +427,10 @@ export interface MessageMeta {
 
 export default class InjectAdapter implements Adapter<MessageMeta> {
   sendMessage: SendMessage<MessageMeta> = (message) => {
-    browser.runtime.sendMessage(browser.runtime.id, { ...message, meta: { url: document.location.href } })
+    browser.runtime.sendMessage(browser.runtime.id, {
+      ...message,
+      meta: { url: document.location.href },
+    })
   }
   onMessage: OnMessage<MessageMeta> = (callback) => {
     const handler = (message?: Partial<Message<MessageMeta>>) => {
@@ -494,13 +511,16 @@ see: [iframe-example](https://github.com/molvqingtai/comctx/tree/master/examples
 ```typescript
 import { Adapter, SendMessage, OnMessage } from 'comctx'
 
-export type WindowEndpoint = Pick<Window, 'postMessage' | 'addEventListener' | 'removeEventListener'>
+export type WindowEndpoint = Pick<
+  Window,
+  'postMessage' | 'addEventListener' | 'removeEventListener'
+>
 
 export default class WindowAdapter implements Adapter {
   constructor(
     private window: WindowEndpoint,
     public name?: string,
-    private targetOrigin = '*'
+    private targetOrigin = '*',
   ) {}
 
   sendMessage: SendMessage = (message) => {

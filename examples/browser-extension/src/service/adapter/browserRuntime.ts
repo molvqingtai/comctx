@@ -1,5 +1,5 @@
 import { browser } from '#imports'
-import type { Adapter, Message, SendMessage, OnMessage } from 'comctx'
+import { createLogger, type Adapter, type Message, type SendMessage, type OnMessage } from 'comctx'
 
 export interface MessageMeta {
   url: string
@@ -8,6 +8,7 @@ export interface MessageMeta {
 
 export class ProvideAdapter implements Adapter<MessageMeta> {
   name: string
+  logger = import.meta.env.DEV ? createLogger() : undefined
   constructor(name: string) {
     this.name = name
   }
@@ -58,6 +59,7 @@ export class ProvideAdapter implements Adapter<MessageMeta> {
 
 export class InjectAdapter implements Adapter<MessageMeta> {
   name: string
+  logger = import.meta.env.DEV ? createLogger() : undefined
   constructor(name: string) {
     this.name = name
   }

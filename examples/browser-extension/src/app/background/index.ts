@@ -16,7 +16,6 @@ export default defineBackground({
       (initialValue: number) => new Counter(initialValue),
       {
         namespace: browser.runtime.id,
-        debug: import.meta.env.DEV,
       },
     )
 

@@ -1,4 +1,4 @@
-import { Adapter, SendMessage, OnMessage } from 'comctx'
+import { Adapter, createLogger, SendMessage, OnMessage } from 'comctx'
 
 export type WorkerEndpoint = Pick<
   Worker,
@@ -6,6 +6,7 @@ export type WorkerEndpoint = Pick<
 >
 
 export class WorkerAdapter implements Adapter {
+  logger = import.meta.env.DEV ? createLogger() : undefined
   constructor(
     private worker: WorkerEndpoint,
     public name?: string,

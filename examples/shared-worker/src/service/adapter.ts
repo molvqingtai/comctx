@@ -1,9 +1,10 @@
-import { Adapter, SendMessage, OnMessage } from 'comctx'
+import { Adapter, createLogger, SendMessage, OnMessage } from 'comctx'
 
 declare const self: SharedWorkerGlobalScope
 
 export class ProvideAdapter implements Adapter {
   name = 'shared-worker-provider'
+  logger = import.meta.env.DEV ? createLogger() : undefined
   private clients = new Set<MessagePort>()
 
   sendMessage: SendMessage = (message) => {
@@ -30,6 +31,7 @@ export class ProvideAdapter implements Adapter {
 
 export class InjectAdapter implements Adapter {
   name = 'shared-worker-injector'
+  logger = import.meta.env.DEV ? createLogger() : undefined
   worker: SharedWorker
 
   constructor(path: string | URL) {

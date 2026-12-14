@@ -5,11 +5,7 @@ icon: Puzzle
 ---
 
 import { Steps, Step } from 'fumadocs-ui/components/steps'
-import {
-  Callout,
-  CalloutTitle,
-  CalloutDescription,
-} from 'fumadocs-ui/components/callout'
+import { Callout, CalloutTitle, CalloutDescription } from 'fumadocs-ui/components/callout'
 import { Tabs, Tab } from 'fumadocs-ui/components/tabs'
 import { Files, File, Folder } from 'fumadocs-ui/components/files'
 
@@ -24,12 +20,11 @@ It includes:
 - an injected script bridge
 - a popup page
 
-<Callout type="info">
+<Callout type='info'>
   <CalloutTitle>What this page covers</CalloutTitle>
   <CalloutDescription>
-    This page follows the real browser extension example in this repository.
-    The communication flow is:
-    injected script ⇆ content script ⇆ background ⇆ popup page.
+    This page follows the real browser extension example in this repository. The communication flow
+    is: injected script ⇆ content script ⇆ background ⇆ popup page.
   </CalloutDescription>
 </Callout>
 
@@ -40,30 +35,30 @@ It includes:
 ## File layout
 
 <Files>
-  <File name="wxt.config.ts" />
-  <Folder name="src" defaultOpen>
-    <Folder name="app" defaultOpen>
-      <Folder name="background" defaultOpen>
-        <File name="index.ts" />
+  <File name='wxt.config.ts' />
+  <Folder name='src' defaultOpen>
+    <Folder name='app' defaultOpen>
+      <Folder name='background' defaultOpen>
+        <File name='index.ts' />
       </Folder>
-      <Folder name="content.content" defaultOpen>
-        <File name="index.ts" />
+      <Folder name='content.content' defaultOpen>
+        <File name='index.ts' />
       </Folder>
-      <Folder name="injected.content" defaultOpen>
-        <File name="index.ts" />
+      <Folder name='injected.content' defaultOpen>
+        <File name='index.ts' />
       </Folder>
-      <Folder name="popup" defaultOpen>
-        <File name="index.html" />
-        <File name="main.ts" />
+      <Folder name='popup' defaultOpen>
+        <File name='index.html' />
+        <File name='main.ts' />
       </Folder>
     </Folder>
-    <Folder name="service" defaultOpen>
-      <Folder name="adapter" defaultOpen>
-        <File name="browserRuntime.ts" />
-        <File name="customEvent.ts" />
+    <Folder name='service' defaultOpen>
+      <Folder name='adapter' defaultOpen>
+        <File name='browserRuntime.ts' />
+        <File name='customEvent.ts' />
       </Folder>
-      <Folder name="counter" defaultOpen>
-        <File name="index.ts" />
+      <Folder name='counter' defaultOpen>
+        <File name='index.ts' />
       </Folder>
     </Folder>
   </Folder>
@@ -107,6 +102,7 @@ It includes:
     - `wxt prepare` in `postinstall`
     - `wxt` for local development
     - `wxt build` for production builds
+
   </Step>
 
   <Step>
@@ -140,6 +136,7 @@ It includes:
     ```
 
     This configuration is what makes the example's `src/app/*` entrypoints work as a WXT extension project.
+
   </Step>
 
   <Step>
@@ -194,6 +191,7 @@ It includes:
         same service type or implementation where appropriate.
       </CalloutDescription>
     </Callout>
+
   </Step>
 
   <Step>
@@ -212,7 +210,7 @@ It includes:
 
     ```ts title="service/adapter/browserRuntime.ts"
     import { browser } from '#imports'
-    import type { Adapter, Message, SendMessage, OnMessage } from 'comctx'
+    import { createLogger, type Adapter, type Message, type SendMessage, type OnMessage } from 'comctx'
 
     export interface MessageMeta {
       url: string
@@ -221,6 +219,7 @@ It includes:
 
     export class ProvideAdapter implements Adapter<MessageMeta> {
       name: string
+      logger = import.meta.env.DEV ? createLogger() : undefined
 
       constructor(name: string) {
         this.name = name
@@ -266,6 +265,7 @@ It includes:
 
     export class InjectAdapter implements Adapter<MessageMeta> {
       name: string
+      logger = import.meta.env.DEV ? createLogger() : undefined
 
       constructor(name: string) {
         this.name = name
@@ -302,6 +302,7 @@ It includes:
         to know where responses should go.
       </CalloutDescription>
     </Callout>
+
   </Step>
 
   <Step>
@@ -320,10 +321,11 @@ It includes:
     </Files>
 
     ```ts title="service/adapter/customEvent.ts"
-    import type { Adapter, Message, OnMessage, SendMessage } from 'comctx'
+    import { createLogger, type Adapter, type Message, type OnMessage, type SendMessage } from 'comctx'
 
     export class ProvideAdapter implements Adapter {
       name: string
+      logger = import.meta.env.DEV ? createLogger() : undefined
 
       constructor(name: string) {
         this.name = name
@@ -398,8 +400,7 @@ It includes:
         const [provideBackgroundCounter] = defineProxy(
           (initialValue: number) => new Counter(initialValue),
           {
-            namespace: browser.runtime.id,
-            debug: import.meta.env.DEV
+            namespace: browser.runtime.id
           }
         )
 
@@ -421,6 +422,7 @@ It includes:
     - the provider accepts an initial value
     - the background keeps itself active with a navigation listener
     - the background logs `onChange` updates from the real service
+
   </Step>
 
   <Step>
@@ -456,8 +458,7 @@ It includes:
       cssInjectionMode: 'ui',
       async main(ctx) {
         const [, injectBackgroundCounter] = defineProxy(() => ({}) as Counter, {
-          namespace: browser.runtime.id,
-          debug: import.meta.env.DEV
+          namespace: browser.runtime.id
         })
 
         const counter = injectBackgroundCounter(
@@ -465,8 +466,7 @@ It includes:
         )
 
         const [provideContentCounter] = defineProxy(() => counter, {
-          namespace: '__comctx-example__',
-          debug: import.meta.env.DEV
+          namespace: '__comctx-example__'
         })
 
         provideContentCounter(new CustomEventProvideAdapter('content'))
@@ -526,6 +526,7 @@ It includes:
     - inject background counter from the browser runtime
     - expose that counter again to the injected script
     - render a UI in the isolated world
+
   </Step>
 
   <Step>
@@ -561,8 +562,7 @@ It includes:
         document.body.querySelector('div')?.remove()
 
         const [, injectContentCounter] = defineProxy(() => ({}) as Counter, {
-          namespace: '__comctx-example__',
-          debug: import.meta.env.DEV
+          namespace: '__comctx-example__'
         })
 
         const counter = injectContentCounter(new CustomEventInjectAdapter('injected'))
@@ -609,6 +609,7 @@ It includes:
 
     - injected script ⇆ content script through custom events
     - content script ⇆ background through browser runtime messaging
+
   </Step>
 
   <Step>
@@ -634,8 +635,7 @@ It includes:
 
     void (async () => {
       const [, injectBackgroundCounter] = defineProxy(() => ({}) as Counter, {
-        namespace: browser.runtime.id,
-        debug: import.meta.env.DEV
+        namespace: browser.runtime.id
       })
 
       const counter = injectBackgroundCounter(
@@ -682,6 +682,7 @@ It includes:
 
     The popup is not part of the page bridge. It talks directly to the
     background through the browser runtime adapter.
+
   </Step>
 
   <Step>
@@ -711,6 +712,7 @@ It includes:
         that full chain, not a simplified two-context version.
       </CalloutDescription>
     </Callout>
+
   </Step>
 </Steps>
 
