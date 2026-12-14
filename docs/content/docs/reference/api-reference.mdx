@@ -42,12 +42,9 @@ class Counter {
   }
 }
 
-export const [provideCounter, injectCounter] = defineProxy(
-  () => new Counter(),
-  {
-    namespace: '__comctx-example__',
-  },
-)
+export const [provideCounter, injectCounter] = defineProxy(() => new Counter(), {
+  namespace: '__comctx-example__',
+})
 ```
 
 ## Provider and Injector
@@ -257,6 +254,21 @@ This is useful when the Provider side may not be ready immediately, such as:
 
 If the Provider does not respond within the configured timeout, the call fails with a provider unavailable error.
 
+## `responseTimeout`
+
+`responseTimeout` limits how long the Injector waits for a method response after the request is sent (and after `readinessCheck` succeeds, when enabled).
+
+```ts
+const [provideCounter, injectCounter] = defineProxy(() => new Counter(), {
+  namespace: '__comctx-example__',
+  responseTimeout: 5000,
+})
+```
+
+- Default: `0` (unlimited; no response timer is created).
+- Must be a non-negative finite number in milliseconds.
+- When the timeout expires, the returned promise rejects with a timeout error, its response listener is cleaned up, and any late response from the Provider is ignored.
+
 ## `debug`
 
 `debug` enables console diagnostics for adapter integration and cross-context message flow.
@@ -306,15 +318,10 @@ interface Adapter<T extends MessageMeta = MessageMeta> {
   name?: string
 
   /** Send a message to the other side */
-  sendMessage: (
-    message: Message<T>,
-    transfer: Transferable[],
-  ) => MaybePromise<void>
+  sendMessage: (message: Message<T>, transfer: Transferable[]) => MaybePromise<void>
 
   /** Register a message listener */
-  onMessage: (
-    callback: (message?: Partial<Message<T>>) => void,
-  ) => MaybePromise<OffMessage | void>
+  onMessage: (callback: (message?: Partial<Message<T>>) => void) => MaybePromise<OffMessage | void>
 }
 ```
 
@@ -385,19 +392,14 @@ Since the Injector side is a virtual proxy that does not actually run the implem
 Comctx can be used to build a [Comlink](https://github.com/GoogleChromeLabs/comlink)-style wrapper, inspired by [`@wordpress/worker-threads`](https://github.com/WordPress/gutenberg/tree/trunk/packages/worker-threads).
 
 ```ts
-import {
-  defineProxy,
-  type Adapter,
-  type OnMessage,
-  type SendMessage,
-} from 'comctx'
+import { defineProxy, type Adapter, type OnMessage, type SendMessage } from 'comctx'
 
 type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'>
 
 class WorkerAdapter implements Adapter {
   constructor(
     private worker: WorkerEndpoint,
-    public name?: string
+    public name?: string,
   ) {}
 
   sendMessage: SendMessage = (message, transfer) => {

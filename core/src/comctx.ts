@@ -38,6 +38,7 @@ export interface Options {
   readinessCheck?: boolean
   readinessInterval?: number
   readinessTimeout?: number
+  responseTimeout?: number
   transfer?: boolean
   debug?: boolean | DebugLevel
 }
@@ -103,17 +104,14 @@ const readinessCheck = async (adapter: DebugAdapter, options: Required<Options>)
         timeStamp: Date.now(),
       }
       adapter.debugLog?.({ level: 'event', method: 'sendMessage', message: pingMessage })
-      adapter.sendMessage(pingMessage, [])
+      await adapter.sendMessage(pingMessage, [])
     } catch (error) {
       reject(error)
     }
   }, options.readinessInterval)
 
   const readinessTimer = setTimeout(
-    () =>
-      reject(
-        new Error(`Provider unavailable: readiness check timeout ${options.readinessTimeout}ms.`),
-      ),
+    () => reject(new Error(`Readiness timeout: no response within ${options.readinessTimeout}ms.`)),
     options.readinessTimeout,
   )
 
@@ -373,66 +371,85 @@ const createInject = <T extends Record<string, any>>(
         // Create new proxy node for deep access
         return createProxy((() => {}) as unknown as T, [...path, key] as string[])
       },
-      apply(_target, _this, args) {
-        return new Promise<Message>(async (resolve, reject) => {
-          try {
-            const callbackIds: string[] = []
-            const mapArgs = args.map((arg) => {
-              if (typeof arg === 'function') {
-                const callbackId = uuid()
-                callbackIds.push(callbackId)
-                adapter.onMessage((message) => {
-                  const _message = message as Message
-                  if (_message.namespace !== options.namespace) return
-                  if (_message.sender.type !== MESSAGE_SENDER_TYPE.PROVIDER) return
-                  if (_message.type !== MESSAGE_TYPE.CALLBACK) return
-                  if (_message.id !== callbackId) return
-                  adapter.debugLog?.({
-                    level: 'event',
-                    method: 'onMessage',
-                    message: _message,
-                    actor: MESSAGE_SENDER_TYPE.INJECTOR,
-                  })
-                  arg(..._message.data)
+      async apply(_target, _this, args) {
+        const { promise, resolve, reject } = Promise.withResolvers<any>()
+        // Attach a no-op branch so an early error response arriving before `await sendMessage`
+        // settles does not emit an unhandled rejection; the rejection still propagates via `return promise.finally(...)`.
+        promise.catch(() => {})
+        let offMessage: OffMessage | void = undefined
+        const messageId = uuid()
+
+        try {
+          const callbackIds: string[] = []
+          const mapArgs = args.map((arg) => {
+            if (typeof arg === 'function') {
+              const callbackId = uuid()
+              callbackIds.push(callbackId)
+              adapter.onMessage((message) => {
+                const _message = message as Message
+                if (_message.namespace !== options.namespace) return
+                if (_message.sender.type !== MESSAGE_SENDER_TYPE.PROVIDER) return
+                if (_message.type !== MESSAGE_TYPE.CALLBACK) return
+                if (_message.id !== callbackId) return
+                adapter.debugLog?.({
+                  level: 'event',
+                  method: 'onMessage',
+                  message: _message,
+                  actor: MESSAGE_SENDER_TYPE.INJECTOR,
                 })
-                return callbackId
-              } else {
-                return arg
-              }
-            })
-
-            const messageId = uuid()
-            const offMessage = await adapter.onMessage((message) => {
-              const _message = message as Message
-              if (_message.namespace !== options.namespace) return
-              if (_message.sender.type !== MESSAGE_SENDER_TYPE.PROVIDER) return
-              if (_message.type !== MESSAGE_TYPE.APPLY) return
-              if (_message.id !== messageId) return
-              adapter.debugLog?.({
-                level: 'event',
-                method: 'onMessage',
-                message: _message,
-                actor: MESSAGE_SENDER_TYPE.INJECTOR,
+                arg(..._message.data)
               })
-              _message.error ? reject(new Error(_message.error)) : resolve(_message.data)
-              offMessage?.()
-            })
-
-            const applyMessage: Message = {
-              type: MESSAGE_TYPE.APPLY,
-              sender: { type: MESSAGE_SENDER_TYPE.INJECTOR, name: adapter.name },
-              id: messageId,
-              path,
-              args: mapArgs,
-              meta: {},
-              callbackIds,
-              timeStamp: Date.now(),
-              namespace: options.namespace,
+              return callbackId
+            } else {
+              return arg
             }
-            await adapter.sendMessage(applyMessage, [])
-          } catch (error) {
-            reject(error)
+          })
+
+          offMessage = await adapter.onMessage((message) => {
+            const _message = message as Message
+            if (_message.namespace !== options.namespace) return
+            if (_message.sender.type !== MESSAGE_SENDER_TYPE.PROVIDER) return
+            if (_message.type !== MESSAGE_TYPE.APPLY) return
+            if (_message.id !== messageId) return
+            adapter.debugLog?.({
+              level: 'event',
+              method: 'onMessage',
+              message: _message,
+              actor: MESSAGE_SENDER_TYPE.INJECTOR,
+            })
+            _message.error ? reject(new Error(_message.error)) : resolve(_message.data)
+          })
+
+          const applyMessage: Message = {
+            type: MESSAGE_TYPE.APPLY,
+            sender: { type: MESSAGE_SENDER_TYPE.INJECTOR, name: adapter.name },
+            id: messageId,
+            path,
+            args: mapArgs,
+            meta: {},
+            callbackIds,
+            timeStamp: Date.now(),
+            namespace: options.namespace,
           }
+          await adapter.sendMessage(applyMessage, [])
+        } catch (error) {
+          reject(error)
+        }
+
+        const responseTimer =
+          options.responseTimeout > 0
+            ? setTimeout(
+                () =>
+                  reject(
+                    new Error(`Response timeout: no response within ${options.responseTimeout}ms.`),
+                  ),
+                options.responseTimeout,
+              )
+            : undefined
+
+        return promise.finally(() => {
+          clearTimeout(responseTimer)
+          offMessage?.()
         })
       },
     })
@@ -479,6 +496,7 @@ const injectProxy = <T extends Context>(context: T, options: Required<Options>) 
  *   - readinessCheck: Enable provider readiness check (default: true).
  *   - readinessInterval: The frequency at which to request readiness checks in milliseconds (default: 300).
  *   - readinessTimeout: Max wait time for readiness response in milliseconds (default: 1000).
+ *   - responseTimeout: Max wait time for a method response in milliseconds after sending the request; 0 disables timeout (default: 0).
  *   - transfer: Whether to use transferable objects for message transfer (default is false).
  *   - debug: Whether to log debug output. Use true for message and event logs, 'message' for adapter-level message logs, and 'event' for effective Comctx event logs (default is false).
  * @returns Returns a tuple containing two elements:
@@ -503,6 +521,7 @@ export const defineProxy = <T extends Context>(context: T, options?: Options) =>
     readinessCheck: options?.readinessCheck ?? true,
     readinessInterval: options?.readinessInterval ?? 300,
     readinessTimeout: options?.readinessTimeout ?? 1000,
+    responseTimeout: options?.responseTimeout ?? 0,
     transfer: options?.transfer ?? false,
     debug: options?.debug ?? false,
   }
@@ -510,6 +529,12 @@ export const defineProxy = <T extends Context>(context: T, options?: Options) =>
   if (mergedOptions.readinessTimeout <= mergedOptions.readinessInterval) {
     throw new Error(
       `Invalid readiness config: timeout (${mergedOptions.readinessTimeout}ms) must exceed interval (${mergedOptions.readinessInterval}ms).`,
+    )
+  }
+
+  if (!Number.isFinite(mergedOptions.responseTimeout) || mergedOptions.responseTimeout < 0) {
+    throw new Error(
+      `Invalid responseTimeout config: timeout (${mergedOptions.responseTimeout}ms) must be a non-negative finite number.`,
     )
   }
 

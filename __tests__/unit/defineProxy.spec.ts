@@ -150,9 +150,7 @@ describe('defineProxy', () => {
 
     const proxy = inject(injectorAdapter)
 
-    await expect(proxy.getValue()).rejects.toThrow(
-      'Provider unavailable: readiness check timeout 200ms',
-    )
+    await expect(proxy.getValue()).rejects.toThrow('Readiness timeout: no response within 200ms.')
   })
 
   test('should support nested proxy (proxy wrapping proxy)', async () => {
@@ -758,5 +756,247 @@ describe('defineProxy', () => {
     } finally {
       debugSpy.mockRestore()
     }
+  })
+
+  test('should throw error for invalid responseTimeout config', () => {
+    for (const invalid of [-1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      expect(() => {
+        defineProxy(() => ({}), {
+          responseTimeout: invalid,
+        })
+      }).toThrow('Invalid responseTimeout config')
+    }
+  })
+
+  test('should not time out when responseTimeout is 0 by default', async () => {
+    vi.useFakeTimers()
+    const eventHub = new EventHub()
+
+    const providerAdapter: Adapter = {
+      sendMessage: (message) => eventHub.emit('provider-to-injector', message),
+      onMessage: (callback) => {
+        eventHub.on('injector-to-provider', callback)
+        return () => eventHub.off('injector-to-provider', callback)
+      },
+    }
+
+    const injectorAdapter: Adapter = {
+      sendMessage: (message) => eventHub.emit('injector-to-provider', message),
+      onMessage: (callback) => {
+        eventHub.on('provider-to-injector', callback)
+        return () => eventHub.off('provider-to-injector', callback)
+      },
+    }
+
+    const [provide, inject] = defineProxy(
+      () => ({
+        slow: () =>
+          new Promise<string>((resolve) => {
+            setTimeout(() => resolve('done'), 10_000)
+          }),
+      }),
+      { readinessCheck: false },
+    )
+
+    try {
+      provide(providerAdapter)
+      const proxy = inject(injectorAdapter)
+
+      const pending = proxy.slow()
+      await vi.advanceTimersByTimeAsync(10_000)
+      await expect(pending).resolves.toBe('done')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('should reject on responseTimeout, clean up response listener, and ignore late responses', async () => {
+    vi.useFakeTimers()
+    const eventHub = new EventHub()
+    const offSpy = vi.fn()
+
+    const providerAdapter: Adapter = {
+      sendMessage: (message) => eventHub.emit('provider-to-injector', message),
+      onMessage: (callback) => {
+        eventHub.on('injector-to-provider', callback)
+        return () => eventHub.off('injector-to-provider', callback)
+      },
+    }
+
+    const injectorAdapter: Adapter = {
+      sendMessage: (message) => eventHub.emit('injector-to-provider', message),
+      onMessage: (callback) => {
+        eventHub.on('provider-to-injector', callback)
+        return () => {
+          offSpy()
+          eventHub.off('provider-to-injector', callback)
+        }
+      },
+    }
+
+    const [provide, inject] = defineProxy(
+      () => ({
+        nested: {
+          slow: () =>
+            new Promise<string>((resolve) => {
+              setTimeout(() => resolve('late-result'), 300)
+            }),
+        },
+      }),
+      { readinessCheck: false, responseTimeout: 100 },
+    )
+
+    try {
+      provide(providerAdapter)
+      const proxy = inject(injectorAdapter)
+
+      const pending = proxy.nested.slow()
+      const expectation = expect(pending).rejects.toThrow(
+        'Response timeout: no response within 100ms.',
+      )
+
+      await vi.advanceTimersByTimeAsync(100)
+      await expectation
+      expect(offSpy).toHaveBeenCalledTimes(1)
+
+      await vi.advanceTimersByTimeAsync(250)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('should start responseTimeout after readinessCheck and isolate concurrent calls', async () => {
+    vi.useFakeTimers()
+    const eventHub = new EventHub()
+
+    const providerAdapter: Adapter = {
+      sendMessage: (message) => eventHub.emit('provider-to-injector', message),
+      onMessage: (callback) => {
+        eventHub.on('injector-to-provider', callback)
+        return () => eventHub.off('injector-to-provider', callback)
+      },
+    }
+
+    const injectorAdapter: Adapter = {
+      sendMessage: (message) => eventHub.emit('injector-to-provider', message),
+      onMessage: (callback) => {
+        eventHub.on('provider-to-injector', callback)
+        return () => eventHub.off('provider-to-injector', callback)
+      },
+    }
+
+    const [provide, inject] = defineProxy(
+      () => ({
+        delayed: (ms: number, value: string) =>
+          new Promise<string>((resolve) => {
+            setTimeout(() => resolve(value), ms)
+          }),
+      }),
+      {
+        readinessCheck: true,
+        readinessInterval: 100,
+        readinessTimeout: 500,
+        responseTimeout: 150,
+      },
+    )
+
+    try {
+      const proxy = inject(injectorAdapter)
+
+      // Provider comes online after 250ms (> responseTimeout 150ms, < readinessTimeout 500ms).
+      setTimeout(() => provide(providerAdapter), 250)
+
+      const fast = proxy.delayed(100, 'fast-ok')
+      const slow = proxy.delayed(220, 'slow-timeout')
+      const slowExpectation = expect(slow).rejects.toThrow(
+        'Response timeout: no response within 150ms.',
+      )
+
+      await vi.advanceTimersByTimeAsync(450)
+      await expect(fast).resolves.toBe('fast-ok')
+      await slowExpectation
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('should clean up response listener when sendMessage fails', async () => {
+    const offSpy = vi.fn()
+    const injectorAdapter: Adapter = {
+      sendMessage: () => {
+        throw new Error('transport failed')
+      },
+      onMessage: () => offSpy,
+    }
+
+    const [, inject] = defineProxy(() => ({ getValue: () => 1 }), {
+      readinessCheck: false,
+      responseTimeout: 100,
+    })
+
+    const proxy = inject(injectorAdapter)
+    await expect(proxy.getValue()).rejects.toThrow('transport failed')
+    expect(offSpy).toHaveBeenCalledTimes(1)
+  })
+
+  test('should propagate early error response without unhandled rejection when async sendMessage is still pending', async () => {
+    const eventHub = new EventHub()
+    const offSpy = vi.fn()
+
+    const providerAdapter: Adapter = {
+      sendMessage: (message) => eventHub.emit('provider-to-injector', message),
+      onMessage: (callback) => {
+        eventHub.on('injector-to-provider', callback)
+        return () => eventHub.off('injector-to-provider', callback)
+      },
+    }
+
+    const injectorAdapter: Adapter = {
+      sendMessage: async (message) => {
+        eventHub.emit('injector-to-provider', message)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      },
+      onMessage: (callback) => {
+        eventHub.on('provider-to-injector', callback)
+        return () => {
+          offSpy()
+          eventHub.off('provider-to-injector', callback)
+        }
+      },
+    }
+
+    const [provide, inject] = defineProxy(
+      () => ({
+        fail: () => {
+          throw new Error('boom')
+        },
+      }),
+      { readinessCheck: false, responseTimeout: 200 },
+    )
+
+    provide(providerAdapter)
+    const proxy = inject(injectorAdapter)
+    await expect(proxy.fail()).rejects.toThrow('boom')
+    expect(offSpy).toHaveBeenCalledTimes(1)
+  })
+
+  test('should reject and clean up when readinessCheck sendMessage rejects asynchronously', async () => {
+    const offSpy = vi.fn()
+    const injectorAdapter: Adapter = {
+      sendMessage: async () => {
+        throw new Error('ping transport failed')
+      },
+      onMessage: () => offSpy,
+    }
+
+    const [, inject] = defineProxy(() => ({ getValue: () => 1 }), {
+      readinessCheck: true,
+      readinessInterval: 50,
+      readinessTimeout: 200,
+    })
+
+    const proxy = inject(injectorAdapter)
+    await expect(proxy.getValue()).rejects.toThrow('ping transport failed')
+    expect(offSpy).toHaveBeenCalledTimes(2)
   })
 })
