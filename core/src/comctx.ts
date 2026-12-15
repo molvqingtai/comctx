@@ -116,22 +116,23 @@ const createInject = <T extends Record<string, any>>(
 
         try {
           const callbackIds: string[] = []
-          const mappedArgs = args.some((arg) => typeof arg === 'function')
-            ? await Promise.all(
-                args.map(async (arg) => {
-                  if (typeof arg !== 'function') return arg
-                  const callbackId = uuid()
-                  callbackIds.push(callbackId)
-                  const offMessage = await adapter.onMessage(
-                    (message) => arg(...message.data),
-                    (message) =>
-                      message.type === MESSAGE_TYPE.CALLBACK && message.id === callbackId,
-                  )
-                  if (offMessage) offCallbacks.push(offMessage)
-                  return callbackId
-                }),
+          const pendingCallbacks: Promise<unknown>[] = []
+          const mappedArgs = args.map((arg) => {
+            if (typeof arg !== 'function') return arg
+            const callbackId = uuid()
+            callbackIds.push(callbackId)
+            const offMessage = adapter.onMessage(
+              (message) => arg(...message.data),
+              (message) => message.type === MESSAGE_TYPE.CALLBACK && message.id === callbackId,
+            )
+            if (typeof offMessage === 'function') offCallbacks.push(offMessage)
+            else if (offMessage)
+              pendingCallbacks.push(
+                offMessage.then((resolved) => resolved && offCallbacks.push(resolved)),
               )
-            : args
+            return callbackId
+          })
+          if (pendingCallbacks.length) await Promise.all(pendingCallbacks)
 
           await adapter.sendMessage({
             type: MESSAGE_TYPE.APPLY,

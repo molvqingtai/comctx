@@ -165,6 +165,21 @@ describe('defineProxy', () => {
     await inject(asyncInjectorAdapter).onChange((value) => received.push(value))
     expect(received).toEqual([100])
 
+    // Sync adapters preserve FIFO order between a callback call and a subsequent call.
+    const syncPair = createAdapters()
+    const order: string[] = []
+    const [provideOrder, injectOrder] = defineProxy(
+      () => ({
+        onChange: (_cb: () => void) => order.push('onChange'),
+        increment: () => order.push('increment'),
+      }),
+      { readinessCheck: true, readinessInterval: 10, readinessTimeout: 100 },
+    )
+    provideOrder(syncPair.providerAdapter)
+    const syncProxy = injectOrder(syncPair.injectorAdapter)
+    await Promise.all([syncProxy.onChange(() => {}), syncProxy.increment()])
+    expect(order).toEqual(['onChange', 'increment'])
+
     const offSpy = vi.fn()
     const failingProxy = inject({
       sendMessage: () => {
