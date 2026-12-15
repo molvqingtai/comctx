@@ -1,3 +1,30 @@
+# [2.0.0](https://github.com/molvqingtai/comctx/compare/v1.7.7...v2.0.0) (2026-12-15)
+
+
+### Bug Fixes
+
+* **core:** preserve call order for sync callback registration ([2d39ac9](https://github.com/molvqingtai/comctx/commit/2d39ac906e950494c3a45eef055dcdd38531d23e))
+
+
+### chore
+
+* **core:** declare v2.0.0 breaking changes ([2d6362a](https://github.com/molvqingtai/comctx/commit/2d6362a82d43c42b1ae70cd8d1650950f01477d9))
+
+
+### Features
+
+* **core:** add responseTimeout option to defineProxy ([25a65ba](https://github.com/molvqingtai/comctx/commit/25a65ba431631f3eb9dc8c81c7bc138edeae4d0d))
+* **core:** make inject proxy always disposable and guard then/symbol probes ([c87413d](https://github.com/molvqingtai/comctx/commit/c87413d73716836c274c803718666d99ba80bb78))
+* **core:** support Symbol.dispose and refactor adapter pipeline ([0c39949](https://github.com/molvqingtai/comctx/commit/0c399496a8f5f8101d0f68b81e640a17cc55e88f))
+
+
+### BREAKING CHANGES
+
+* **core:** Renamed heartbeat options to readiness
+(heartbeatCheck/Interval/Timeout -> readinessCheck/Interval/Timeout).
+* **core:** Removed Options.debug and Options.logLevel;
+assign Adapter.logger = createLogger() per adapter instead.
+
 ## [1.7.7](https://github.com/molvqingtai/comctx/compare/v1.7.6...v1.7.7) (2026-11-04)
 
 
