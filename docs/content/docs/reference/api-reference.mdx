@@ -42,12 +42,9 @@ class Counter {
   }
 }
 
-export const [provideCounter, injectCounter] = defineProxy(
-  () => new Counter(),
-  {
-    namespace: '__comctx-example__',
-  },
-)
+export const [provideCounter, injectCounter] = defineProxy(() => new Counter(), {
+  namespace: '__comctx-example__',
+})
 ```
 
 ## Provider and Injector
@@ -227,14 +224,14 @@ export default class TransferAdapter implements Adapter {
 
 Wrap it with [`ReadableStream.from`](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream/from_static) before returning or sending it so it can be transferred.
 
-## `heartbeatCheck`
+## `readinessCheck`
 
-`heartbeatCheck` enables a provider readiness check.
+`readinessCheck` enables a provider readiness check.
 
 ```ts
 const [, inject] = defineProxy(() => ({}) as T, {
   namespace: '__comlink_like__',
-  heartbeatCheck: false,
+  readinessCheck: false,
   transfer: true,
 })
 ```
@@ -242,12 +239,12 @@ const [, inject] = defineProxy(() => ({}) as T, {
 ```ts
 const [provide] = defineProxy(() => target, {
   namespace: '__comlink_like__',
-  heartbeatCheck: false,
+  readinessCheck: false,
   transfer: true,
 })
 ```
 
-When enabled, the Injector sends heartbeat messages and waits for the Provider to respond before continuing.
+When enabled, the Injector sends readiness messages and waits for the Provider to respond before continuing.
 
 This is useful when the Provider side may not be ready immediately, such as:
 
@@ -257,39 +254,86 @@ This is useful when the Provider side may not be ready immediately, such as:
 
 If the Provider does not respond within the configured timeout, the call fails with a provider unavailable error.
 
-## `debug`
+## `responseTimeout`
 
-`debug` enables console diagnostics for adapter integration and cross-context message flow.
+`responseTimeout` limits how long the Injector waits for a method response after the request is sent (and after `readinessCheck` succeeds, when enabled).
 
 ```ts
 const [provideCounter, injectCounter] = defineProxy(() => new Counter(), {
   namespace: '__comctx-example__',
-  debug: import.meta.env.DEV,
+  responseTimeout: 5000,
 })
 ```
 
-The option accepts:
+- Default: `0` (unlimited; no response timer is created).
+- Must be a non-negative finite number in milliseconds.
+- When the timeout expires, the returned promise rejects with a timeout error, its response listener is cleaned up, and any late response from the Provider is ignored.
+
+## `Adapter.logger` & `createLogger`
+
+`Adapter.logger` enables pluggable, per-environment diagnostics for adapter integration and cross-context message flow.
 
 ```ts
-debug?: boolean | 'message' | 'event'
+import { createLogger, type Adapter, type OnMessage, type SendMessage } from 'comctx'
+
+class WorkerAdapter implements Adapter {
+  name = 'worker'
+  logger = import.meta.env.DEV ? createLogger() : undefined
+
+  sendMessage: SendMessage = (message, transfer) => {
+    // ...
+  }
+
+  onMessage: OnMessage = (callback) => {
+    // ...
+  }
+}
+```
+
+The property accepts:
+
+```ts
+logger?: Logger
+```
+
+Where:
+
+```ts
+type LogLevel = 'event' | 'debug'
+type LogMethod = 'sendMessage' | 'onMessage'
+
+interface LogRecord {
+  level: LogLevel
+  method: LogMethod
+  message: Message
+  actor: MessageSenderType
+}
+
+type Logger = (record: LogRecord) => void
+
+interface LoggerOptions {
+  level?: LogLevel
+}
+
+declare function createLogger(options?: LoggerOptions): Logger
 ```
 
 Values:
 
-- `false` disables debug output.
-- `true` logs both `comctx:message` and `comctx:event`.
-- `message` logs only `comctx:message`.
-- `event` logs only `comctx:event`.
+- Omit `logger` (or set it to `undefined`) to disable logging for that adapter with zero runtime overhead; unused `createLogger` is tree-shaken by bundlers.
+- `createLogger()` (default `level: 'event'`) logs `comctx:event` only.
+- `createLogger({ level: 'debug' })` logs both `comctx:event` and raw pre-filter `comctx:debug` incoming frames.
+- Assign any custom `(record: LogRecord) => void` callback to handle log records yourself (each environment can use its own logger).
 
-Log categories:
+Log levels:
 
-- `comctx:message` shows messages seen by the adapter. These logs can include repeated listener notifications and messages that Comctx does not ultimately handle.
-- `comctx:event` shows messages accepted by Comctx and routed into send or receive handling.
+- `comctx:event` shows matched Comctx event traffic (`sendMessage` and `onMessage` frames after event filtering).
+- `comctx:debug` shows raw incoming `onMessage` frames observed by the adapter before filtering.
 
 Examples:
 
 ```txt
-comctx:message provider onMessage apply
+comctx:debug provider onMessage apply
 comctx:event provider onMessage apply
 comctx:event injector sendMessage ping
 ```
@@ -305,18 +349,34 @@ interface Adapter<T extends MessageMeta = MessageMeta> {
   /** Optional adapter name for debug logs and message diagnostics */
   name?: string
 
+  /** Optional per-adapter logger (use `createLogger()` or a custom `Logger`) */
+  logger?: Logger
+
   /** Send a message to the other side */
-  sendMessage: (
-    message: Message<T>,
-    transfer: Transferable[],
-  ) => MaybePromise<void>
+  sendMessage: (message: Message<T>, transfer: Transferable[]) => MaybePromise<void>
 
   /** Register a message listener */
-  onMessage: (
-    callback: (message?: Partial<Message<T>>) => void,
-  ) => MaybePromise<OffMessage | void>
+  onMessage: (callback: (message?: Partial<Message<T>>) => void) => MaybePromise<OffMessage | void>
+
+  /** Optional synchronous resource cleanup (enables `using proxy = inject(adapter)`) */
+  [Symbol.dispose]?: () => void
+
+  /** Optional asynchronous resource cleanup (enables `await using proxy = inject(adapter)`) */
+  [Symbol.asyncDispose]?: () => PromiseLike<void>
 }
 ```
+
+Root proxies returned by `inject(adapter)` are disposable: on disposal, Comctx detaches internal listeners first and invokes the adapter's `[Symbol.dispose]` / `[Symbol.asyncDispose]` in `finally` (async-only adapters expose `AsyncDisposable` only):
+
+```ts
+// Any adapter (or sync adapter with `[Symbol.dispose]()`)
+using counter = injectCounter(new WorkerAdapter(worker))
+
+// Async adapter with `async [Symbol.asyncDispose]()`
+await using service = injectService(new NodeWorkerAdapter(worker))
+```
+
+Nested property proxies never expose disposal methods (`proxy.nested[Symbol.dispose]` returns `undefined`).
 
 ## `sendMessage`
 
@@ -385,19 +445,15 @@ Since the Injector side is a virtual proxy that does not actually run the implem
 Comctx can be used to build a [Comlink](https://github.com/GoogleChromeLabs/comlink)-style wrapper, inspired by [`@wordpress/worker-threads`](https://github.com/WordPress/gutenberg/tree/trunk/packages/worker-threads).
 
 ```ts
-import {
-  defineProxy,
-  type Adapter,
-  type OnMessage,
-  type SendMessage,
-} from 'comctx'
+import { defineProxy, type Adapter, type OnMessage, type SendMessage } from 'comctx'
 
-type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'>
+type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'> &
+  Partial<Pick<Worker, 'terminate'>>
 
 class WorkerAdapter implements Adapter {
   constructor(
     private worker: WorkerEndpoint,
-    public name?: string
+    public name?: string,
   ) {}
 
   sendMessage: SendMessage = (message, transfer) => {
@@ -409,12 +465,16 @@ class WorkerAdapter implements Adapter {
     this.worker.addEventListener('message', handler)
     return () => this.worker.removeEventListener('message', handler)
   }
+
+  [Symbol.dispose] = () => {
+    this.worker.terminate?.()
+  }
 }
 
 export function wrap<T extends object>(worker: Worker) {
   const [, inject] = defineProxy(() => ({}) as T, {
     namespace: '__comlink_like__',
-    heartbeatCheck: false,
+    readinessCheck: false,
     transfer: true,
   })
 
@@ -424,7 +484,7 @@ export function wrap<T extends object>(worker: Worker) {
 export function expose<T extends object>(target: T) {
   const [provide] = defineProxy(() => target, {
     namespace: '__comlink_like__',
-    heartbeatCheck: false,
+    readinessCheck: false,
     transfer: true,
   })
 

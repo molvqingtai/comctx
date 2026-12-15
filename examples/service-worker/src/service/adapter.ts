@@ -1,10 +1,11 @@
 import { Workbox, WorkboxMessageEvent } from 'workbox-window'
-import { Adapter, SendMessage, OnMessage } from 'comctx'
+import { Adapter, createLogger, SendMessage, OnMessage } from 'comctx'
 
 declare const self: ServiceWorkerGlobalScope
 
 export class ProvideAdapter implements Adapter {
   name = 'service-worker-provider'
+  logger = import.meta.env.DEV ? createLogger() : undefined
 
   sendMessage: SendMessage = (message) => {
     self.clients.matchAll().then((clients) => {
@@ -20,10 +21,13 @@ export class ProvideAdapter implements Adapter {
 
 export class InjectAdapter implements Adapter {
   name = 'service-worker-injector'
+  logger = import.meta.env.DEV ? createLogger() : undefined
   workbox: Workbox
 
   constructor(path: string) {
-    this.workbox = new Workbox(path, { type: import.meta.env.MODE === 'production' ? 'classic' : 'module' })
+    this.workbox = new Workbox(path, {
+      type: import.meta.env.MODE === 'production' ? 'classic' : 'module',
+    })
     this.workbox.register()
   }
   sendMessage: SendMessage = (message) => {

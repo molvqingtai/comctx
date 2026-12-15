@@ -1,12 +1,16 @@
-import { Adapter, SendMessage, OnMessage } from 'comctx'
+import { Adapter, createLogger, SendMessage, OnMessage } from 'comctx'
 
-export type WindowEndpoint = Pick<Window, 'postMessage' | 'addEventListener' | 'removeEventListener'>
+export type WindowEndpoint = Pick<
+  Window,
+  'postMessage' | 'addEventListener' | 'removeEventListener'
+>
 
 export class WindowAdapter implements Adapter {
+  logger = import.meta.env.DEV ? createLogger() : undefined
   constructor(
     private window: WindowEndpoint,
     public name?: string,
-    private targetOrigin = '*'
+    private targetOrigin = '*',
   ) {}
 
   sendMessage: SendMessage = (message) => {

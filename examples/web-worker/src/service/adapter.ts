@@ -1,11 +1,15 @@
-import { Adapter, SendMessage, OnMessage } from 'comctx'
+import { Adapter, createLogger, SendMessage, OnMessage } from 'comctx'
 
-export type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'>
+export type WorkerEndpoint = Pick<
+  Worker,
+  'postMessage' | 'addEventListener' | 'removeEventListener'
+>
 
 export class WorkerAdapter implements Adapter {
+  logger = import.meta.env.DEV ? createLogger() : undefined
   constructor(
     private worker: WorkerEndpoint,
-    public name?: string
+    public name?: string,
   ) {}
 
   sendMessage: SendMessage = (message, transfer) => {

@@ -4,45 +4,74 @@ description: Inspect Comctx message flow while developing adapters or cross-cont
 icon: Bug
 ---
 
-Use `debug` when validating an adapter or investigating cross-context flow:
+Attach `logger` to an `Adapter` using `createLogger` when validating an adapter or investigating cross-context flow:
 
 ```ts
-export const [provideCounter, injectCounter] = defineProxy(() => new Counter(), {
-  namespace: '__comctx-example__',
-  debug: import.meta.env.DEV
-})
+import { createLogger, type Adapter, type OnMessage, type SendMessage } from 'comctx'
+
+export class WorkerAdapter implements Adapter {
+  name = 'worker'
+  logger = import.meta.env.DEV ? createLogger() : undefined
+
+  sendMessage: SendMessage = (message, transfer) => {
+    // ...
+  }
+
+  onMessage: OnMessage = (callback) => {
+    // ...
+  }
+}
 ```
 
-For focused output, use a debug level:
+Because `logger` is configured per adapter, each runtime environment (for example Electron main vs renderer, or Worker vs main thread) can use its own logger or enable logging on one side only.
+
+For verbose adapter troubleshooting (including raw pre-filter incoming messages), set `level: 'debug'`:
 
 ```ts
-debug: 'event'
+logger = import.meta.env.DEV ? createLogger({ level: 'debug' }) : undefined
 ```
 
 ## Levels
 
-`debug` accepts:
+`createLogger` accepts an optional `LoggerOptions` object:
 
 ```ts
-debug?: boolean | 'message' | 'event'
+createLogger(options?: { level?: 'event' | 'debug' }): Logger
 ```
 
-- `false` disables debug output.
-- `true` logs both message and event output.
-- `message` logs adapter-level message flow.
-- `event` logs effective Comctx events.
+- `'event'` (default) logs matched Comctx event `sendMessage` and `onMessage` traffic (4 clean lines per RPC, zero duplicates).
+- `'debug'` logs all `'event'` records plus raw pre-filter incoming `onMessage` frames seen by the adapter.
+
+## Custom Logger
+
+Assign any `(record: LogRecord) => void` function to `adapter.logger` to integrate with your own logging pipeline:
+
+```ts
+import type { Adapter, LogRecord } from 'comctx'
+
+const adapter: Adapter = {
+  name: 'worker',
+  logger: ({ level, actor, method, message }: LogRecord) => {
+    myLogger.debug(`[comctx:${level}] ${actor} ${method} ${message.type}`, message)
+  },
+  sendMessage,
+  onMessage,
+}
+```
+
+Omitting `logger` (or setting it to `undefined`) disables logging completely for that adapter and lets bundlers tree-shake `createLogger`.
 
 ## Labels
 
 Debug output uses two labels:
 
-- `comctx:message` shows messages observed by the adapter. These logs are useful when checking adapter wiring, but they can be noisy because one message can be seen by multiple listeners.
-- `comctx:event` shows messages accepted by Comctx and routed into send or receive handling.
+- `comctx:event` shows matched Comctx event traffic (`sendMessage` and `onMessage` frames accepted by `withCheckEvent`).
+- `comctx:debug` shows raw incoming `onMessage` frames observed by the adapter before `namespace`/`sender`/`id` filtering. These logs are useful when diagnosing adapter wiring issues.
 
 Examples:
 
 ```txt
-comctx:message provider onMessage apply
+comctx:debug provider onMessage apply
 comctx:event provider onMessage apply
 comctx:event injector sendMessage ping
 ```

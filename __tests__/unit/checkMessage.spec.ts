@@ -10,21 +10,45 @@ describe('checkMessage', () => {
     sender: { type: MESSAGE_SENDER_TYPE.INJECTOR },
     meta: {},
     namespace: '__comctx__',
-    timeStamp: Date.now()
+    timeStamp: Date.now(),
   }
 
-  test('should return true for valid message', () => {
+  test('should return true for valid messages', () => {
     expect(checkMessage(validMessage)).toBe(true)
+    expect(
+      checkMessage({
+        ...validMessage,
+        sender: { type: MESSAGE_SENDER_TYPE.PROVIDER, name: 'worker' },
+        callbackIds: ['cb-1'],
+        args: [1, 'a'],
+        error: '',
+      }),
+    ).toBe(true)
   })
 
   test('should return false for invalid messages', () => {
-    expect(checkMessage(undefined)).toBe(false)
-    expect(checkMessage({})).toBe(false)
-    expect(checkMessage({ ...validMessage, type: 'invalid' as any })).toBe(false)
-    expect(checkMessage({ ...validMessage, id: '' })).toBe(false)
-    expect(checkMessage({ ...validMessage, sender: 'injector' as any })).toBe(false)
-    expect(checkMessage({ ...validMessage, sender: { type: MESSAGE_SENDER_TYPE.INJECTOR, name: 1 } as any })).toBe(
-      false
-    )
+    const invalidMessages: unknown[] = [
+      undefined,
+      null,
+      {},
+      { ...validMessage, type: 'invalid' },
+      { ...validMessage, id: '' },
+      { ...validMessage, path: 'method' },
+      { ...validMessage, path: ['method', 1] },
+      { ...validMessage, sender: 'injector' },
+      { ...validMessage, sender: { type: 'unknown' } },
+      { ...validMessage, sender: { type: MESSAGE_SENDER_TYPE.INJECTOR, name: 1 } },
+      { ...validMessage, callbackIds: [1] },
+      { ...validMessage, args: 'not-array' },
+      { ...validMessage, error: 123 },
+      { ...validMessage, meta: null },
+      { ...validMessage, namespace: '' },
+      { ...validMessage, timeStamp: 0 },
+      { ...validMessage, timeStamp: Number.NaN },
+    ]
+
+    for (const message of invalidMessages) {
+      expect(checkMessage(message as Partial<Message>)).toBe(false)
+    }
   })
 })

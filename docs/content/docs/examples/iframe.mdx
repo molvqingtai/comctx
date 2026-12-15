@@ -5,11 +5,7 @@ icon: PanelsTopLeft
 ---
 
 import { Steps, Step } from 'fumadocs-ui/components/steps'
-import {
-  Callout,
-  CalloutTitle,
-  CalloutDescription,
-} from 'fumadocs-ui/components/callout'
+import { Callout, CalloutTitle, CalloutDescription } from 'fumadocs-ui/components/callout'
 import { Tabs, Tab } from 'fumadocs-ui/components/tabs'
 import { Files, File, Folder } from 'fumadocs-ui/components/files'
 
@@ -23,12 +19,11 @@ It includes:
 - an iframe page
 - a message channel based on `window.postMessage`
 
-<Callout type="info">
+<Callout type='info'>
   <CalloutTitle>What this page covers</CalloutTitle>
   <CalloutDescription>
-    This page is aligned with the real `examples/iframe` source in this
-    repository. The host page is the Injector, and the iframe page is the
-    Provider.
+    This page is aligned with the real `examples/iframe` source in this repository. The host page is
+    the Injector, and the iframe page is the Provider.
   </CalloutDescription>
 </Callout>
 
@@ -41,18 +36,18 @@ It includes:
 The real example is organized like this:
 
 <Files>
-  <File name="index.html" />
-  <File name="iframe.html" />
-  <Folder name="src" defaultOpen>
-    <Folder name="index" defaultOpen>
-      <File name="main.ts" />
+  <File name='index.html' />
+  <File name='iframe.html' />
+  <Folder name='src' defaultOpen>
+    <Folder name='index' defaultOpen>
+      <File name='main.ts' />
     </Folder>
-    <Folder name="iframe" defaultOpen>
-      <File name="main.ts" />
+    <Folder name='iframe' defaultOpen>
+      <File name='main.ts' />
     </Folder>
-    <Folder name="service" defaultOpen>
-      <File name="adapter.ts" />
-      <File name="counter.ts" />
+    <Folder name='service' defaultOpen>
+      <File name='adapter.ts' />
+      <File name='counter.ts' />
     </Folder>
   </Folder>
 </Files>
@@ -85,6 +80,7 @@ The real example is organized like this:
         ```
       </Tab>
     </Tabs>
+
   </Step>
 
   <Step>
@@ -136,6 +132,7 @@ The real example is organized like this:
         page and iframe page can stay in sync through the Comctx boundary.
       </CalloutDescription>
     </Callout>
+
   </Step>
 
   <Step>
@@ -150,11 +147,12 @@ The real example is organized like this:
     </Files>
 
     ```ts title="adapter.ts"
-    import { Adapter, SendMessage, OnMessage } from 'comctx'
+    import { Adapter, createLogger, SendMessage, OnMessage } from 'comctx'
 
     export type WindowEndpoint = Pick<Window, 'postMessage' | 'addEventListener' | 'removeEventListener'>
 
     export class WindowAdapter implements Adapter {
+      logger = import.meta.env.DEV ? createLogger() : undefined
       constructor(
         private window: WindowEndpoint,
         public name?: string,
@@ -186,6 +184,7 @@ The real example is organized like this:
         explicit origins and validate incoming messages before forwarding them.
       </CalloutDescription>
     </Callout>
+
   </Step>
 
   <Step>
@@ -211,7 +210,6 @@ The real example is organized like this:
     void (async () => {
       const [provideCounter] = defineProxy(() => new Counter(), {
         namespace: '__iframe-example__',
-        debug: import.meta.env.DEV
       })
 
       const counter = provideCounter(new WindowAdapter(window.parent, 'iframe-provider'))
@@ -233,6 +231,7 @@ The real example is organized like this:
 
     This is the Provider side. The iframe owns the real `Counter` instance and
     updates its own UI when the value changes.
+
   </Step>
 
   <Step>
@@ -262,7 +261,6 @@ The real example is organized like this:
     void (async () => {
       const [, injectCounter] = defineProxy(() => ({}) as Counter, {
         namespace: '__iframe-example__',
-        debug: import.meta.env.DEV
       })
 
       // Use the proxy object
@@ -301,6 +299,7 @@ The real example is organized like this:
 
     This is the Injector side. The host page receives a proxy and updates its UI
     through remote method calls and callback notifications.
+
   </Step>
 
   <Step>
@@ -357,6 +356,7 @@ The real example is organized like this:
 
     The host page loads `iframe.html`, and the iframe page boots its own
     Provider entry from `src/iframe/main.ts`.
+
   </Step>
 
   <Step>
@@ -378,6 +378,7 @@ The real example is organized like this:
     - the iframe page registers the Provider before handling calls
     - the host page injects the proxy through `WindowAdapter`
     - both sides listen on the expected window message channel
+
   </Step>
 </Steps>
 

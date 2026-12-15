@@ -1,5 +1,5 @@
 import { browser } from '#imports'
-import type { Adapter, Message, SendMessage, OnMessage } from 'comctx'
+import { createLogger, type Adapter, type Message, type SendMessage, type OnMessage } from 'comctx'
 
 export interface MessageMeta {
   url: string
@@ -8,6 +8,7 @@ export interface MessageMeta {
 
 export class ProvideAdapter implements Adapter<MessageMeta> {
   name: string
+  logger = import.meta.env.DEV ? createLogger() : undefined
   constructor(name: string) {
     this.name = name
   }
@@ -47,8 +48,8 @@ export class ProvideAdapter implements Adapter<MessageMeta> {
         ...message,
         meta: {
           ...message.meta,
-          injector: message?.sender?.name as MessageMeta['injector']
-        }
+          injector: message?.sender?.name as MessageMeta['injector'],
+        },
       })
     }
     browser.runtime.onMessage.addListener(handler)
@@ -58,13 +59,14 @@ export class ProvideAdapter implements Adapter<MessageMeta> {
 
 export class InjectAdapter implements Adapter<MessageMeta> {
   name: string
+  logger = import.meta.env.DEV ? createLogger() : undefined
   constructor(name: string) {
     this.name = name
   }
   sendMessage: SendMessage<MessageMeta> = (message) => {
     browser.runtime.sendMessage(browser.runtime.id, {
       ...message,
-      meta: { url: document.location.href }
+      meta: { url: document.location.href },
     })
   }
   onMessage: OnMessage<MessageMeta> = (callback) => {

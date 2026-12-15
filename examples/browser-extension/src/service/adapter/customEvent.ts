@@ -1,7 +1,8 @@
-import type { Adapter, Message, OnMessage, SendMessage } from 'comctx'
+import { createLogger, type Adapter, type Message, type OnMessage, type SendMessage } from 'comctx'
 
 export class ProvideAdapter implements Adapter {
   name: string
+  logger = import.meta.env.DEV ? createLogger() : undefined
   constructor(name: string) {
     this.name = name
   }
@@ -10,7 +11,8 @@ export class ProvideAdapter implements Adapter {
      * Compatible with Firefox
      * https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Sharing_objects_with_page_scripts#cloneinto
      */
-    const detail = typeof cloneInto === 'function' ? cloneInto(message, document.defaultView) : message
+    const detail =
+      typeof cloneInto === 'function' ? cloneInto(message, document.defaultView) : message
 
     document.dispatchEvent(new CustomEvent('message', { detail }))
   }

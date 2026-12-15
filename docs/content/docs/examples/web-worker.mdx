@@ -5,11 +5,7 @@ icon: Cpu
 ---
 
 import { Steps, Step } from 'fumadocs-ui/components/steps'
-import {
-  Callout,
-  CalloutTitle,
-  CalloutDescription,
-} from 'fumadocs-ui/components/callout'
+import { Callout, CalloutTitle, CalloutDescription } from 'fumadocs-ui/components/callout'
 import { Tabs, Tab } from 'fumadocs-ui/components/tabs'
 import { Files, File, Folder } from 'fumadocs-ui/components/files'
 
@@ -24,11 +20,11 @@ It includes:
 - a shared service definition
 - worker-specific adapters
 
-<Callout type="info">
+<Callout type='info'>
   <CalloutTitle>What this page covers</CalloutTitle>
   <CalloutDescription>
-    This page follows the real `examples/web-worker` source structure in this
-    repository. The main page is the Injector, and the worker is the Provider.
+    This page follows the real `examples/web-worker` source structure in this repository. The main
+    page is the Injector, and the worker is the Provider.
   </CalloutDescription>
 </Callout>
 
@@ -41,18 +37,18 @@ It includes:
 The real example is organized like this:
 
 <Files>
-  <Folder name="src" defaultOpen>
-    <File name="main.ts" />
-    <File name="worker.ts" />
-    <Folder name="service" defaultOpen>
-      <File name="adapter.ts" />
-      <File name="counter.ts" />
+  <Folder name='src' defaultOpen>
+    <File name='main.ts' />
+    <File name='worker.ts' />
+    <Folder name='service' defaultOpen>
+      <File name='adapter.ts' />
+      <File name='counter.ts' />
     </Folder>
-    <Folder name="utils" defaultOpen>
-      <File name="createElement.ts" />
+    <Folder name='utils' defaultOpen>
+      <File name='createElement.ts' />
     </Folder>
-    <File name="style.css" />
-    <File name="vite.env.d.ts" />
+    <File name='style.css' />
+    <File name='vite.env.d.ts' />
   </Folder>
 </Files>
 
@@ -84,6 +80,7 @@ The real example is organized like this:
         ```
       </Tab>
     </Tabs>
+
   </Step>
 
   <Step>
@@ -130,7 +127,6 @@ The real example is organized like this:
       (initialValue: number = 0) => new Counter(initialValue),
       {
         namespace: '__web-worker-example__',
-        debug: import.meta.env.DEV
       },
     )
     ```
@@ -147,6 +143,7 @@ The real example is organized like this:
         `initialValue` argument and exposes `onChange` for callback-based updates.
       </CalloutDescription>
     </Callout>
+
   </Step>
 
   <Step>
@@ -161,11 +158,12 @@ The real example is organized like this:
     </Files>
 
     ```ts title="adapter.ts"
-    import { Adapter, SendMessage, OnMessage } from 'comctx'
+    import { Adapter, createLogger, SendMessage, OnMessage } from 'comctx'
 
     export type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'>
 
     export class WorkerAdapter implements Adapter {
+      logger = import.meta.env.DEV ? createLogger() : undefined
       constructor(
         private worker: WorkerEndpoint,
         public name?: string,
@@ -186,6 +184,7 @@ The real example is organized like this:
     The same adapter works on both sides because it only depends on the
     worker-compatible message endpoint. The worker entry passes `self`; the
     main page creates a `Worker` and passes that instance.
+
   </Step>
 
   <Step>
@@ -210,6 +209,7 @@ The real example is organized like this:
 
     This is the Provider side. It owns the real implementation and handles
     incoming remote calls inside the worker.
+
   </Step>
 
   <Step>
@@ -285,6 +285,7 @@ The real example is organized like this:
     - waits for the worker to execute the real method
     - resolves the result asynchronously
     - supports callback-based updates through `onChange`
+
   </Step>
 
   <Step>
@@ -299,6 +300,7 @@ The real example is organized like this:
     5. the worker receives them through `WorkerAdapter`
     6. the real `Counter` instance updates its internal value
     7. `onChange` callbacks update both the worker log and the main-page UI
+
   </Step>
 
   <Step>
@@ -320,6 +322,7 @@ The real example is organized like this:
         updates across the worker boundary.
       </CalloutDescription>
     </Callout>
+
   </Step>
 </Steps>
 
