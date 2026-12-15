@@ -109,8 +109,12 @@ describe('defineProxy', () => {
 
     const [provideTransfer, injectTransfer] = defineProxy(
       () => ({
-        upload: (payload: { buf: ArrayBuffer; list: ArrayBuffer[]; self?: unknown }) =>
-          payload.buf.byteLength + payload.list[0].byteLength,
+        upload: (payload: {
+          buf: ArrayBuffer
+          list: ArrayBuffer[]
+          view: Uint8Array
+          self?: unknown
+        }) => payload.buf.byteLength + payload.list[0].byteLength + payload.view.byteLength,
       }),
       { readinessCheck: false, transfer: true },
     )
@@ -118,14 +122,27 @@ describe('defineProxy', () => {
 
     const buf1 = new ArrayBuffer(8)
     const buf2 = new ArrayBuffer(16)
-    const payload: { buf: ArrayBuffer; list: ArrayBuffer[]; self?: unknown } = {
+    const view = new Uint8Array(4)
+    const objectValuesSpy = vi.spyOn(Object, 'values')
+    const payload: {
+      buf: ArrayBuffer
+      list: ArrayBuffer[]
+      view: Uint8Array
+      self?: unknown
+    } = {
       buf: buf1,
       list: [buf2],
+      view,
     }
     payload.self = payload
 
-    expect(await injectTransfer(injectorAdapter).upload(payload)).toBe(24)
-    expect(transfers).toEqual([[buf1, buf2]])
+    try {
+      expect(await injectTransfer(injectorAdapter).upload(payload)).toBe(28)
+      expect(transfers).toEqual([[buf1, buf2]])
+      expect(objectValuesSpy.mock.calls.some(([arg]) => arg === view)).toBe(false)
+    } finally {
+      objectValuesSpy.mockRestore()
+    }
 
     const disabledTransfers: Transferable[][] = []
     const disabled = createAdapters({
