@@ -1,3 +1,10 @@
+## [2.0.2](https://github.com/molvqingtai/comctx/compare/v2.0.1...v2.0.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **core:** skip TypedArray and DataView views in extractTransfer ([7e40aad](https://github.com/molvqingtai/comctx/commit/7e40aad7ab174139092559b1cb4dfcab1b795137))
+
 ## [2.0.1](https://github.com/molvqingtai/comctx/compare/v2.0.0...v2.0.1) (2026-12-15)
 
 

@@ -1,6 +1,6 @@
 {
   "name": "@comctx/comctx",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "license": "MIT",
   "exports": "./core/dist/index.js",
   "publish": {
