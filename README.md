@@ -345,7 +345,7 @@ interface Adapter<T extends MessageMeta = MessageMeta> {
 }
 ```
 
-If an adapter implements `[Symbol.dispose]` or `[Symbol.asyncDispose]` (for example calling `worker.terminate()`), `inject(adapter)` automatically exposes it on the root proxy and cleans up internal listeners before invoking the adapter's disposer:
+Every proxy returned by `inject(adapter)` is `Disposable` by default, so `using proxy = inject(adapter)` always detaches internal Comctx listeners (including callback listeners) on scope exit—even on shared-channel adapters that do not implement `[Symbol.dispose]`. If an adapter also implements `[Symbol.dispose]` or `[Symbol.asyncDispose]` (for example calling `worker.terminate()`), Comctx invokes it after detaching internal listeners:
 
 ```typescript
 // Synchronous cleanup (`[Symbol.dispose]`)

@@ -65,7 +65,7 @@ export const composeAdapter = (
     isInjector && Symbol.dispose ? adapter[Symbol.dispose]?.bind(adapter) : undefined
   const asyncDispose =
     isInjector && Symbol.asyncDispose ? adapter[Symbol.asyncDispose]?.bind(adapter) : undefined
-  const disposers = syncDispose || asyncDispose ? new Set<OffMessage>() : undefined
+  const disposers = isInjector ? new Set<OffMessage>() : undefined
 
   const addDisposer = (offMessage?: OffMessage | void): OffMessage | void => {
     if (!disposers || !offMessage) return offMessage
@@ -156,15 +156,17 @@ export const composeAdapter = (
   return {
     sendMessage: (payload) => sendMessage(createMessage(payload), []),
     onMessage,
-    ...(syncDispose && {
-      [Symbol.dispose]() {
-        try {
-          disposers!.forEach((dispose) => dispose())
-        } finally {
-          syncDispose()
-        }
-      },
-    }),
+    ...(isInjector &&
+      Symbol.dispose &&
+      (syncDispose || !asyncDispose) && {
+        [Symbol.dispose]() {
+          try {
+            disposers!.forEach((dispose) => dispose())
+          } finally {
+            syncDispose?.()
+          }
+        },
+      }),
     ...(asyncDispose && {
       async [Symbol.asyncDispose]() {
         try {

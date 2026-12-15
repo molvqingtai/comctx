@@ -4,7 +4,7 @@ import { Message, MESSAGE_SENDER_TYPE, MESSAGE_TYPE, MessageMeta } from './proto
 import { composeAdapter, withTimeout, type InternalAdapter, type MaybePromise } from './adapter'
 
 const PROXY_MARKER = Symbol('PROXY_MARKER')
-const FUNCTION_KEYS = new Set<PropertyKey>(['apply', 'call', 'bind', 'length', 'name'])
+const FUNCTION_KEYS = new Set(['apply', 'call', 'bind', 'length', 'name'])
 
 export type OffMessage = () => MaybePromise<void>
 
@@ -38,8 +38,11 @@ export interface Options {
 }
 
 type DisposableProxy<T, A> = T &
-  (A extends Disposable ? Disposable : unknown) &
-  (A extends AsyncDisposable ? AsyncDisposable : unknown)
+  (A extends AsyncDisposable
+    ? A extends Disposable
+      ? Disposable & AsyncDisposable
+      : AsyncDisposable
+    : Disposable)
 
 export const isProxy = (target: any) => target?.[PROXY_MARKER] === true
 
@@ -87,13 +90,17 @@ const createInject = <T extends Record<string, any>>(
   const createProxy = (target: any, path: string[]): any =>
     new Proxy(target, {
       get(currentTarget, key, receiver) {
-        if (key === PROXY_MARKER) return true
-        if (key === Symbol.dispose || key === Symbol.asyncDispose)
-          return path.length === 0 ? Reflect.get(adapter, key) : undefined
+        if (typeof key === 'symbol') {
+          if (key === PROXY_MARKER) return true
+          return path.length === 0 && (key === Symbol.dispose || key === Symbol.asyncDispose)
+            ? Reflect.get(adapter, key)
+            : undefined
+        }
+        if (key === 'then') return undefined
         // Preserve Function.prototype properties so the apply trap works on deep paths and bridges.
         if (typeof currentTarget === 'function' && FUNCTION_KEYS.has(key))
           return Reflect.get(currentTarget, key, receiver)
-        return createProxy(() => {}, [...path, key as string])
+        return createProxy(() => {}, [...path, key])
       },
       async apply(_target, _thisArg, args) {
         const { promise, resolve, reject } = Promise.withResolvers<any>()

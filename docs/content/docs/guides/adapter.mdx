@@ -228,7 +228,7 @@ export default class WindowAdapter implements Adapter {
 
 ## Resource disposal (`Symbol.dispose` / `Symbol.asyncDispose`)
 
-Adapters can optionally implement `[Symbol.dispose]()` or `[Symbol.asyncDispose]()` (for example to call `worker.terminate()` or close an async transport). When implemented, `inject(adapter)` infers `Disposable` / `AsyncDisposable` on the returned root proxy, detaches internal Comctx listeners first, and then invokes the adapter's disposer:
+Every root proxy returned by `inject(adapter)` is disposable by default (`Disposable`), so `using proxy = inject(adapter)` always detaches internal Comctx listeners (including callback listeners) when leaving scope without touching shared transports. Adapters can also optionally implement `[Symbol.dispose]()` or `[Symbol.asyncDispose]()` (for example to call `worker.terminate()` or close an async transport), which Comctx invokes after detaching internal listeners:
 
 ```ts
 class DisposableWorkerAdapter implements Adapter {
@@ -242,9 +242,9 @@ class DisposableWorkerAdapter implements Adapter {
     const handler = (event: MessageEvent) => callback(event.data)
     this.worker.addEventListener('message', handler)
     return () => this.worker.removeEventListener('message', handler)
-  };
+  }
 
-  [Symbol.dispose]() {
+  [Symbol.dispose] = () => {
     this.worker.terminate()
   }
 }
@@ -272,8 +272,9 @@ class NodeWorkerAdapter implements Adapter {
 }
 ```
 
+- When an adapter implements neither symbol, `inject(adapter)` still returns `T & Disposable` (`using` / `await using` detach internal Comctx listeners while leaving shared channels open).
 - When only `[Symbol.dispose]` is implemented, `await using` also works via the standard JavaScript fallback.
-- When neither symbol is implemented, `inject(adapter)` returns a plain proxy (`proxy[Symbol.dispose]` and `proxy[Symbol.asyncDispose]` evaluate to `undefined`), and shared-channel adapters remain unaffected.
+- When only `[Symbol.asyncDispose]` is implemented, the root proxy exposes `AsyncDisposable` only (requiring `await using` so async teardown is never skipped).
 
 ## Notes
 
