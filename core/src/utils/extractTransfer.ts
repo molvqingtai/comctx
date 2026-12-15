@@ -21,7 +21,7 @@ const extractTransfer = <T>(target: T): Transferable[] => {
   const visited = new WeakSet()
 
   const extract = (value: unknown): Transferable[] => {
-    if (!value || typeof value !== 'object' || visited.has(value)) {
+    if (!value || typeof value !== 'object' || ArrayBuffer.isView(value) || visited.has(value)) {
       return []
     }
 
