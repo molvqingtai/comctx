@@ -107,33 +107,31 @@ const createInject = <T extends Record<string, any>>(
         // Guard against an early error response settling before `await adapter.sendMessage` completes.
         promise.catch(() => {})
         const messageId = uuid()
-        const offApply = await adapter.onMessage(
-          (message) =>
-            message.error !== undefined ? reject(new Error(message.error)) : resolve(message.data),
-          (message) => message.type === MESSAGE_TYPE.APPLY && message.id === messageId,
-        )
-        const offCallbacks: OffMessage[] = []
-
-        try {
-          const callbackIds: string[] = []
-          const pendingCallbacks: Promise<unknown>[] = []
-          const mappedArgs = args.map((arg) => {
-            if (typeof arg !== 'function') return arg
-            const callbackId = uuid()
-            callbackIds.push(callbackId)
-            const offMessage = adapter.onMessage(
+        const callbackIds: string[] = []
+        const offMessages: MaybePromise<OffMessage | void>[] = [
+          adapter.onMessage(
+            (message) =>
+              message.error !== undefined
+                ? reject(new Error(message.error))
+                : resolve(message.data),
+            (message) => message.type === MESSAGE_TYPE.APPLY && message.id === messageId,
+          ),
+        ]
+        const mappedArgs = args.map((arg) => {
+          if (typeof arg !== 'function') return arg
+          const callbackId = uuid()
+          callbackIds.push(callbackId)
+          offMessages.push(
+            adapter.onMessage(
               (message) => arg(...message.data),
               (message) => message.type === MESSAGE_TYPE.CALLBACK && message.id === callbackId,
-            )
-            if (typeof offMessage === 'function') offCallbacks.push(offMessage)
-            else if (offMessage)
-              pendingCallbacks.push(
-                offMessage.then((resolved) => resolved && offCallbacks.push(resolved)),
-              )
-            return callbackId
-          })
-          if (pendingCallbacks.length) await Promise.all(pendingCallbacks)
+            ),
+          )
+          return callbackId
+        })
+        const [offApply, ...offCallbacks] = await Promise.all(offMessages)
 
+        try {
           await adapter.sendMessage({
             type: MESSAGE_TYPE.APPLY,
             id: messageId,
@@ -142,7 +140,7 @@ const createInject = <T extends Record<string, any>>(
             callbackIds,
           })
         } catch (error) {
-          offCallbacks.forEach((offMessage) => offMessage())
+          offCallbacks.forEach((offMessage) => offMessage?.())
           reject(error)
         }
 
