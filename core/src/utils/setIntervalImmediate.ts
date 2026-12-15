@@ -4,7 +4,6 @@ const setIntervalImmediate = <T extends any[] = any[]>(
   ...args: T
 ) => {
   let timer = setTimeout(() => {
-    clearTimeout(timer)
     handler(...args)
     timer = setInterval(handler, delay, ...args)
   }, 0)

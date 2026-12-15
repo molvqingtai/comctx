@@ -357,8 +357,26 @@ interface Adapter<T extends MessageMeta = MessageMeta> {
 
   /** Register a message listener */
   onMessage: (callback: (message?: Partial<Message<T>>) => void) => MaybePromise<OffMessage | void>
+
+  /** Optional synchronous resource cleanup (enables `using proxy = inject(adapter)`) */
+  [Symbol.dispose]?: () => void
+
+  /** Optional asynchronous resource cleanup (enables `await using proxy = inject(adapter)`) */
+  [Symbol.asyncDispose]?: () => PromiseLike<void>
 }
 ```
+
+When an adapter implements `[Symbol.dispose]` or `[Symbol.asyncDispose]`, `inject(adapter)` infers `Disposable` / `AsyncDisposable` on the root proxy, cleans up internal Comctx listeners registered by that proxy, and invokes the adapter's disposer in `finally`:
+
+```ts
+// Sync adapter with `[Symbol.dispose]()`
+using counter = injectCounter(new WorkerAdapter(worker))
+
+// Async adapter with `async [Symbol.asyncDispose]()`
+await using service = injectService(new NodeWorkerAdapter(worker))
+```
+
+Adapters that do not implement these symbols remain plain proxies (`proxy[Symbol.dispose]` and `proxy[Symbol.asyncDispose]` return `undefined`), and nested property proxies never expose disposal methods.
 
 ## `sendMessage`
 

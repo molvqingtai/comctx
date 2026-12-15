@@ -13,11 +13,20 @@ interface Adapter<T extends MessageMeta = MessageMeta> {
   /** Optional adapter name for debug logs and message diagnostics */
   name?: string
 
+  /** Optional per-adapter logger (use `createLogger()` or a custom `Logger`) */
+  logger?: Logger
+
   /** Send a message to the other side */
   sendMessage: (message: Message<T>, transfer: Transferable[]) => MaybePromise<void>
 
   /** Register a message listener */
   onMessage: (callback: (message?: Partial<Message<T>>) => void) => MaybePromise<OffMessage | void>
+
+  /** Optional synchronous resource cleanup (enables `using proxy = inject(adapter)`) */
+  [Symbol.dispose]?: () => void
+
+  /** Optional asynchronous resource cleanup (enables `await using proxy = inject(adapter)`) */
+  [Symbol.asyncDispose]?: () => PromiseLike<void>
 }
 ```
 
@@ -107,12 +116,15 @@ export default class TransferAdapter implements Adapter {
 ```ts title="WorkerAdapter.ts"
 import { Adapter, SendMessage, OnMessage } from 'comctx'
 
-export type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'>
+export type WorkerEndpoint = Pick<
+  Worker,
+  'postMessage' | 'addEventListener' | 'removeEventListener'
+>
 
 export default class WorkerAdapter implements Adapter {
   constructor(
     private worker: WorkerEndpoint,
-    public name?: string
+    public name?: string,
   ) {}
 
   sendMessage: SendMessage = (message, transfer) => {
@@ -190,13 +202,16 @@ export default class ProvideAdapter implements Adapter<MessageMeta> {
 ```ts title="WindowAdapter.ts"
 import { Adapter, SendMessage, OnMessage } from 'comctx'
 
-export type WindowEndpoint = Pick<Window, 'postMessage' | 'addEventListener' | 'removeEventListener'>
+export type WindowEndpoint = Pick<
+  Window,
+  'postMessage' | 'addEventListener' | 'removeEventListener'
+>
 
 export default class WindowAdapter implements Adapter {
   constructor(
     private window: WindowEndpoint,
     public name?: string,
-    private targetOrigin = '*'
+    private targetOrigin = '*',
   ) {}
 
   sendMessage: SendMessage = (message) => {
@@ -210,6 +225,55 @@ export default class WindowAdapter implements Adapter {
   }
 }
 ```
+
+## Resource disposal (`Symbol.dispose` / `Symbol.asyncDispose`)
+
+Adapters can optionally implement `[Symbol.dispose]()` or `[Symbol.asyncDispose]()` (for example to call `worker.terminate()` or close an async transport). When implemented, `inject(adapter)` infers `Disposable` / `AsyncDisposable` on the returned root proxy, detaches internal Comctx listeners first, and then invokes the adapter's disposer:
+
+```ts
+class DisposableWorkerAdapter implements Adapter {
+  constructor(private worker: Worker) {}
+
+  sendMessage: SendMessage = (message, transfer) => {
+    this.worker.postMessage(message, transfer)
+  }
+
+  onMessage: OnMessage = (callback) => {
+    const handler = (event: MessageEvent) => callback(event.data)
+    this.worker.addEventListener('message', handler)
+    return () => this.worker.removeEventListener('message', handler)
+  };
+
+  [Symbol.dispose]() {
+    this.worker.terminate()
+  }
+}
+
+{
+  using counter = injectCounter(new DisposableWorkerAdapter(worker))
+  await counter.increment()
+}
+```
+
+For asynchronous teardown (such as Node.js `worker_threads` where `worker.terminate()` returns a `Promise`, or async transport/tab cleanup), implement `async [Symbol.asyncDispose]()` and use `await using`:
+
+```ts
+class NodeWorkerAdapter implements Adapter {
+  // ... sendMessage / onMessage
+
+  async [Symbol.asyncDispose]() {
+    await this.worker.terminate()
+  }
+}
+
+{
+  await using service = injectService(new NodeWorkerAdapter(worker))
+  await service.compute()
+}
+```
+
+- When only `[Symbol.dispose]` is implemented, `await using` also works via the standard JavaScript fallback.
+- When neither symbol is implemented, `inject(adapter)` returns a plain proxy (`proxy[Symbol.dispose]` and `proxy[Symbol.asyncDispose]` evaluate to `undefined`), and shared-channel adapters remain unaffected.
 
 ## Notes
 

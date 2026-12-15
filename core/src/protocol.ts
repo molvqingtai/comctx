@@ -35,48 +35,29 @@ export interface Message<T extends MessageMeta = MessageMeta> {
   readonly timeStamp: number
 }
 
-export const checkMessage = (message?: Partial<Message>) => {
-  const isType = !!message?.type && Object.values(MESSAGE_TYPE).includes(message.type)
+const MESSAGE_TYPES = new Set<unknown>(Object.values(MESSAGE_TYPE))
+const MESSAGE_SENDER_TYPES = new Set<unknown>(Object.values(MESSAGE_SENDER_TYPE))
 
-  const isId = !!message?.id && typeof message.id === 'string'
-
-  const isPath =
-    !!message?.path &&
-    Array.isArray(message.path) &&
-    message.path.every((path) => typeof path === 'string')
-
-  const isSender =
-    !!message?.sender &&
-    typeof message.sender === 'object' &&
-    !!message.sender.type &&
-    Object.values(MESSAGE_SENDER_TYPE).includes(message.sender.type) &&
-    (typeof message.sender.name === 'undefined' || typeof message.sender.name === 'string')
-
-  const isCallbackIds =
-    typeof message?.callbackIds === 'undefined' ||
+export const checkMessage = (message?: Partial<Message>): message is Message =>
+  !!message &&
+  typeof message === 'object' &&
+  MESSAGE_TYPES.has(message.type) &&
+  !!message.id &&
+  typeof message.id === 'string' &&
+  Array.isArray(message.path) &&
+  message.path.every((path) => typeof path === 'string') &&
+  !!message.sender &&
+  typeof message.sender === 'object' &&
+  MESSAGE_SENDER_TYPES.has(message.sender.type) &&
+  (message.sender.name === undefined || typeof message.sender.name === 'string') &&
+  (message.callbackIds === undefined ||
     (Array.isArray(message.callbackIds) &&
-      message.callbackIds.every((id) => typeof id === 'string'))
-
-  const isArgs = typeof message?.args === 'undefined' || Array.isArray(message.args)
-
-  const isError = typeof message?.error === 'undefined' || typeof message.error === 'string'
-
-  const isMeta = !!message?.meta && message.meta !== null && typeof message.meta === 'object'
-
-  const isNamespace = !!message?.namespace && typeof message.namespace === 'string'
-
-  const isTimeStamp = !!message?.timeStamp && typeof message.timeStamp === 'number'
-
-  return (
-    isType &&
-    isId &&
-    isPath &&
-    isSender &&
-    isCallbackIds &&
-    isArgs &&
-    isError &&
-    isMeta &&
-    isNamespace &&
-    isTimeStamp
-  )
-}
+      message.callbackIds.every((id) => typeof id === 'string'))) &&
+  (message.args === undefined || Array.isArray(message.args)) &&
+  (message.error === undefined || typeof message.error === 'string') &&
+  !!message.meta &&
+  typeof message.meta === 'object' &&
+  !!message.namespace &&
+  typeof message.namespace === 'string' &&
+  !!message.timeStamp &&
+  typeof message.timeStamp === 'number'

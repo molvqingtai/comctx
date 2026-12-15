@@ -1076,4 +1076,323 @@ describe('defineProxy', () => {
       debugSpy.mockRestore()
     }
   })
+
+  test('should support sync Symbol.dispose on adapter with using, await using fallback, this binding, and listener cleanup', async () => {
+    const eventHub = new EventHub()
+    const events: string[] = []
+    let emitValue: ((value: number) => void) | undefined
+
+    const providerAdapter: Adapter = {
+      sendMessage: (message) => eventHub.emit('provider-to-injector', message),
+      onMessage: (callback) => {
+        eventHub.on('injector-to-provider', callback)
+        return () => eventHub.off('injector-to-provider', callback)
+      },
+    }
+
+    class DisposableAdapter implements Adapter {
+      terminated = false
+      sendMessage: Adapter['sendMessage'] = (message) =>
+        eventHub.emit('injector-to-provider', message)
+      onMessage: Adapter['onMessage'] = (callback) => {
+        eventHub.on('provider-to-injector', callback)
+        return () => {
+          events.push('off-listener')
+          eventHub.off('provider-to-injector', callback)
+        }
+      };
+      [Symbol.dispose]() {
+        this.terminated = true
+        events.push('adapter-dispose')
+      }
+    }
+
+    const [provide, inject] = defineProxy(
+      () => ({
+        nested: {
+          onChange: (cb: (value: number) => void) => {
+            emitValue = cb
+            cb(1)
+          },
+        },
+      }),
+      { readinessCheck: false },
+    )
+
+    provide(providerAdapter)
+    const adapter = new DisposableAdapter()
+    const received: number[] = []
+
+    {
+      using proxy = inject(adapter)
+      expect((proxy as any)[Symbol.asyncDispose]).toBeUndefined()
+      expect((proxy.nested as any)[Symbol.dispose]).toBeUndefined()
+      expect((proxy.nested as any)[Symbol.asyncDispose]).toBeUndefined()
+
+      await proxy.nested.onChange((value) => received.push(value))
+      expect(received).toEqual([1])
+      events.length = 0
+    }
+
+    expect(adapter.terminated).toBe(true)
+    expect(events).toEqual(['off-listener', 'adapter-dispose'])
+
+    // Callback listener has been detached on dispose.
+    emitValue?.(2)
+    expect(received).toEqual([1])
+
+    // await using automatically falls back to [Symbol.dispose].
+    const fallbackAdapter = new DisposableAdapter()
+    {
+      await using proxy = inject(fallbackAdapter)
+      expect((proxy as any)[Symbol.asyncDispose]).toBeUndefined()
+    }
+    expect(fallbackAdapter.terminated).toBe(true)
+  })
+
+  test('should support async Symbol.asyncDispose with await using and run adapter cleanup in finally', async () => {
+    const eventHub = new EventHub()
+    const events: string[] = []
+
+    const providerAdapter: Adapter = {
+      sendMessage: (message) => eventHub.emit('provider-to-injector', message),
+      onMessage: (callback) => {
+        eventHub.on('injector-to-provider', callback)
+        return () => eventHub.off('injector-to-provider', callback)
+      },
+    }
+
+    class AsyncDisposableAdapter implements Adapter {
+      terminated = false
+      sendMessage: Adapter['sendMessage'] = (message) =>
+        eventHub.emit('injector-to-provider', message)
+      onMessage: Adapter['onMessage'] = (callback) => {
+        eventHub.on('provider-to-injector', callback)
+        return async () => {
+          await new Promise((resolve) => setTimeout(resolve, 10))
+          events.push('async-off')
+          eventHub.off('provider-to-injector', callback)
+        }
+      }
+      async [Symbol.asyncDispose]() {
+        await new Promise((resolve) => setTimeout(resolve, 10))
+        this.terminated = true
+        events.push('adapter-async-dispose')
+      }
+    }
+
+    const [provide, inject] = defineProxy(
+      () => ({
+        onChange: (cb: (value: number) => void) => {
+          cb(10)
+        },
+      }),
+      { readinessCheck: false },
+    )
+
+    provide(providerAdapter)
+    const adapter = new AsyncDisposableAdapter()
+
+    {
+      await using proxy = inject(adapter)
+      expect((proxy as any)[Symbol.dispose]).toBeUndefined()
+      await proxy.onChange(() => {})
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      expect(events).toEqual(['async-off'])
+      events.length = 0
+    }
+
+    expect(adapter.terminated).toBe(true)
+    expect(events).toEqual(['async-off', 'adapter-async-dispose'])
+
+    // Adapter dispose still runs in finally when an offMessage cleanup throws.
+    let disposedOnError = false
+    const failingOffAdapter = {
+      sendMessage: vi.fn(),
+      onMessage: () => () => {
+        throw new Error('off failed')
+      },
+      [Symbol.dispose]() {
+        disposedOnError = true
+      },
+    } satisfies Adapter
+
+    const [, injectFailing] = defineProxy(() => ({ ping: () => 1 }), { readinessCheck: false })
+    const failingProxy = injectFailing(failingOffAdapter)
+    void failingProxy.ping()
+    await Promise.resolve()
+    expect(() => failingProxy[Symbol.dispose]()).toThrow('off failed')
+    expect(disposedOnError).toBe(true)
+  })
+
+  test('should return undefined for dispose symbols on non-disposable adapters and clean in-flight listener once', async () => {
+    vi.useFakeTimers()
+    try {
+      const sendSpy = vi.fn()
+      const plainAdapter: Adapter = {
+        sendMessage: sendSpy,
+        onMessage: vi.fn(),
+      }
+      const [, injectPlain] = defineProxy(() => ({ getValue: () => 1 }), { readinessCheck: false })
+      const plainProxy = injectPlain(plainAdapter)
+
+      expect((plainProxy as any)[Symbol.dispose]).toBeUndefined()
+      expect((plainProxy as any)[Symbol.asyncDispose]).toBeUndefined()
+      expect(sendSpy).not.toHaveBeenCalled()
+
+      // provide returns the raw target unchanged even when given a disposable adapter.
+      const providerDisposeSpy = vi.fn()
+      const targetInstance = { getValue: () => 1 }
+      const [providePlain] = defineProxy(() => targetInstance, { readinessCheck: false })
+      const provided = providePlain({
+        sendMessage: vi.fn(),
+        onMessage: vi.fn(),
+        [Symbol.dispose]: providerDisposeSpy,
+      })
+      expect(provided).toBe(targetInstance)
+      expect((provided as any)[Symbol.dispose]).toBeUndefined()
+      expect(providerDisposeSpy).not.toHaveBeenCalled()
+
+      // Disposing during an in-flight call cleans up the listener once (no double call on timeout).
+      const offSpy = vi.fn()
+      const disposeSpy = vi.fn()
+      const inFlightAdapter = {
+        sendMessage: vi.fn(),
+        onMessage: () => offSpy,
+        [Symbol.dispose]: disposeSpy,
+      } satisfies Adapter
+
+      const [, injectInFlight] = defineProxy(() => ({ slow: () => 1 }), {
+        readinessCheck: false,
+        responseTimeout: 50,
+      })
+      const proxy = injectInFlight(inFlightAdapter)
+      const pending = proxy.slow()
+      const expectation = expect(pending).rejects.toThrow(
+        'Response timeout: no response within 50ms.',
+      )
+
+      await Promise.resolve()
+      await Promise.resolve()
+      proxy[Symbol.dispose]()
+      proxy[Symbol.dispose]()
+      expect(offSpy).toHaveBeenCalledTimes(1)
+      expect(disposeSpy).toHaveBeenCalledTimes(2)
+
+      await vi.advanceTimersByTimeAsync(50)
+      await expectation
+      expect(offSpy).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('should reuse one readinessCheck listener across retries', async () => {
+    vi.useFakeTimers()
+    try {
+      const onMessageSpy = vi.fn(() => offSpy)
+      const offSpy = vi.fn()
+      const sendSpy = vi.fn()
+      const [, inject] = defineProxy(() => ({ getValue: () => 1 }), {
+        readinessCheck: true,
+        readinessInterval: 50,
+        readinessTimeout: 180,
+      })
+
+      const proxy = inject({ sendMessage: sendSpy, onMessage: onMessageSpy })
+      const pending = proxy.getValue()
+      const expectation = expect(pending).rejects.toThrow(
+        'Readiness timeout: no response within 180ms.',
+      )
+
+      await vi.advanceTimersByTimeAsync(180)
+      await expectation
+
+      // Multiple PING retries share 1 readiness listener (+ 1 APPLY listener = 2 total).
+      expect(sendSpy.mock.calls.length).toBeGreaterThanOrEqual(3)
+      expect(onMessageSpy).toHaveBeenCalledTimes(2)
+      expect(offSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('should await async callback onMessage before sendMessage and clean up callback listeners when sendMessage fails', async () => {
+    const eventHub = new EventHub()
+    const providerAdapter: Adapter = {
+      sendMessage: (message) => eventHub.emit('p2i', message),
+      onMessage: (callback) => {
+        eventHub.on('i2p', callback)
+        return () => eventHub.off('i2p', callback)
+      },
+    }
+    const asyncInjectorAdapter: Adapter = {
+      sendMessage: (message) => eventHub.emit('i2p', message),
+      onMessage: async (callback) => {
+        await new Promise((resolve) => setTimeout(resolve, 15))
+        eventHub.on('p2i', callback)
+        return () => eventHub.off('p2i', callback)
+      },
+    }
+
+    const [provide, inject] = defineProxy(
+      () => ({
+        subscribe: (cb: (value: string) => void) => {
+          cb('immediate')
+        },
+      }),
+      { readinessCheck: false },
+    )
+
+    provide(providerAdapter)
+    const received: string[] = []
+    await inject(asyncInjectorAdapter).subscribe((value) => received.push(value))
+    expect(received).toEqual(['immediate'])
+
+    // Failed sendMessage cleans up registered callback listeners.
+    const callbackOff = vi.fn()
+    const failingProxy = inject({
+      sendMessage: () => {
+        throw new Error('send failed')
+      },
+      onMessage: () => callbackOff,
+    })
+    await expect(failingProxy.subscribe(() => {})).rejects.toThrow('send failed')
+    expect(callbackOff).toHaveBeenCalledTimes(2)
+  })
+
+  test('should propagate non-Error and empty-message provider throws as rejections', async () => {
+    const eventHub = new EventHub()
+    const providerAdapter: Adapter = {
+      sendMessage: (message) => eventHub.emit('p2i', message),
+      onMessage: (callback) => {
+        eventHub.on('i2p', callback)
+        return () => eventHub.off('i2p', callback)
+      },
+    }
+    const injectorAdapter: Adapter = {
+      sendMessage: (message) => eventHub.emit('i2p', message),
+      onMessage: (callback) => {
+        eventHub.on('p2i', callback)
+        return () => eventHub.off('p2i', callback)
+      },
+    }
+
+    const [provide, inject] = defineProxy(
+      () => ({
+        throwString: () => {
+          throw 'string failure'
+        },
+        throwEmptyError: () => {
+          throw new Error('')
+        },
+      }),
+      { readinessCheck: false },
+    )
+
+    provide(providerAdapter)
+    const proxy = inject(injectorAdapter)
+    await expect(proxy.throwString()).rejects.toThrow('string failure')
+    await expect(proxy.throwEmptyError()).rejects.toThrow(Error)
+  })
 })

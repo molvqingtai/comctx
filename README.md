@@ -328,6 +328,28 @@ interface Adapter<T extends MessageMeta = MessageMeta> {
 
   /** Register a message listener */
   onMessage: (callback: (message?: Partial<Message<T>>) => void) => MaybePromise<OffMessage | void>
+
+  /** Optional synchronous resource cleanup (enables `using proxy = inject(adapter)`) */
+  [Symbol.dispose]?: () => void
+
+  /** Optional asynchronous resource cleanup (enables `await using proxy = inject(adapter)`) */
+  [Symbol.asyncDispose]?: () => PromiseLike<void>
+}
+```
+
+If an adapter implements `[Symbol.dispose]` or `[Symbol.asyncDispose]` (for example calling `worker.terminate()`), `inject(adapter)` automatically exposes it on the root proxy and cleans up internal listeners before invoking the adapter's disposer:
+
+```typescript
+// Synchronous cleanup (`[Symbol.dispose]`)
+{
+  using counter = injectCounter(new WorkerAdapter(worker))
+  await counter.increment()
+}
+
+// Asynchronous cleanup (`[Symbol.asyncDispose]`, e.g. Node.js worker_threads)
+{
+  await using service = injectService(new NodeWorkerAdapter(worker))
+  await service.compute()
 }
 ```
 

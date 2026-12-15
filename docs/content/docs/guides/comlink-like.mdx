@@ -13,19 +13,14 @@ The example below is inspired by [`@wordpress/worker-threads`](https://github.co
 ## `comlink.ts`
 
 ```ts title="comlink.ts"
-import {
-  defineProxy,
-  type Adapter,
-  type OnMessage,
-  type SendMessage
-} from 'comctx'
+import { defineProxy, type Adapter, type OnMessage, type SendMessage } from 'comctx'
 
 type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'>
 
 class WorkerAdapter implements Adapter {
   constructor(
     private worker: WorkerEndpoint,
-    public name?: string
+    public name?: string,
   ) {}
 
   sendMessage: SendMessage = (message, transfer) => {
@@ -43,7 +38,7 @@ export function wrap<T extends object>(worker: Worker) {
   const [, inject] = defineProxy(() => ({}) as T, {
     namespace: '__comlink_like__',
     readinessCheck: false,
-    transfer: true
+    transfer: true,
   })
 
   return inject(new WorkerAdapter(worker))
@@ -53,7 +48,7 @@ export function expose<T extends object>(target: T) {
   const [provide] = defineProxy(() => target, {
     namespace: '__comlink_like__',
     readinessCheck: false,
-    transfer: true
+    transfer: true,
   })
 
   provide(new WorkerAdapter(self))
@@ -68,7 +63,7 @@ import { expose } from './comlink'
 const api = {
   async increment(value: number) {
     return value + 1
-  }
+  },
 }
 
 expose(api)
@@ -83,7 +78,7 @@ import { wrap } from './comlink'
 import type { WorkerAPI } from './worker'
 
 const worker = new Worker(new URL('./worker.ts', import.meta.url), {
-  type: 'module'
+  type: 'module',
 })
 
 const api = wrap<WorkerAPI>(worker)
@@ -100,6 +95,7 @@ This wrapper keeps the Comctx transport model, but exposes a smaller API surface
 - both sides use the same `namespace`
 - `readinessCheck: false` disables the provider readiness check, which is useful when the Provider side may not be ready immediately, such as when worker code or iframe content loads asynchronously
 - `transfer: true` enables transferable object support
+- If `WorkerAdapter` also implements `[Symbol.dispose]()` (or `[Symbol.asyncDispose]()`), `wrap(worker)` automatically inherits `Disposable` (or `AsyncDisposable`), allowing callers to write `using api = wrap<WorkerAPI>(worker)` (or `await using`)
 
 ## When to use this pattern
 
