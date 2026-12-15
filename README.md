@@ -345,7 +345,7 @@ interface Adapter<T extends MessageMeta = MessageMeta> {
 }
 ```
 
-Every `inject(adapter)` proxy is disposable—it detaches internal listeners and calls the adapter's `[Symbol.dispose]` / `[Symbol.asyncDispose]` if defined:
+Proxies returned by `inject(adapter)` are disposable: on disposal, Comctx detaches internal listeners and invokes the adapter's `[Symbol.dispose]` / `[Symbol.asyncDispose]` if defined:
 
 ```typescript
 // Synchronous cleanup (`[Symbol.dispose]`)

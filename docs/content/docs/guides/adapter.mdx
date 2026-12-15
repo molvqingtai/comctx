@@ -228,7 +228,7 @@ export default class WindowAdapter implements Adapter {
 
 ## Resource disposal (`Symbol.dispose` / `Symbol.asyncDispose`)
 
-Every `inject(adapter)` proxy is disposable: it detaches internal listeners first, then calls the adapter's `[Symbol.dispose]()` or `[Symbol.asyncDispose]()` if defined:
+Proxies returned by `inject(adapter)` are disposable: on disposal, Comctx detaches internal listeners first and invokes the adapter's `[Symbol.dispose]()` or `[Symbol.asyncDispose]()` if defined:
 
 ```ts
 class DisposableWorkerAdapter implements Adapter {
