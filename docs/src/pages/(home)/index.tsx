@@ -76,7 +76,7 @@ const features = [
   },
   {
     title: 'Fault Tolerance',
-    description: 'Supports connection readiness checks.',
+    description: 'Supports connection readiness checks and per-call response timeouts.',
   },
 ]
 
