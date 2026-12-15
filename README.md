@@ -23,7 +23,8 @@ https://github.com/user-attachments/assets/d1601b54-2669-45d7-b1e5-9bbde1186856
 - **Zero Copy** - Automatic extraction and zero-copy transfer of transferable objects
 - **Type Safety** - Full TypeScript integration
 - **Lightweight** - 2KB gzipped core
-- **Fault Tolerance** - Connection readiness checks
+- **Fault Tolerance** - Connection readiness checks and per-call response timeouts
+- **Resource Management** - Built-in `Symbol.dispose` / `Symbol.asyncDispose` support for `using` and `await using`
 
 ## 🚀 Quick Start
 
@@ -231,6 +232,8 @@ export default class TransferAdapter implements Adapter {
 }
 ```
 
+**Note:** [AsyncIterable](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AsyncIterator) is not a [Transferable](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Transferable_objects) and cannot be sent across workers. Wrap it with [ReadableStream.from](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream/from_static) before returning or sending it so it can be transferred.
+
 ### Prefer comlink-style APIs? Or migrating from Comlink?
 
 [Comctx](https://github.com/molvqingtai/comctx)'s elegant API design makes it easy to build your own layer with an API similar to [Comlink](https://github.com/GoogleChromeLabs/comlink). The following example is inspired by [`@wordpress/worker-threads`](https://github.com/WordPress/gutenberg/tree/trunk/packages/worker-threads):
@@ -360,8 +363,6 @@ Proxies returned by `inject(adapter)` are disposable: on disposal, Comctx detach
   await service.compute()
 }
 ```
-
-**Note:** [AsyncIterable](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/AsyncIterator) is not a [Transferable](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Transferable_objects) and cannot be sent across workers. Wrap it with [ReadableStream.from](https://developer.mozilla.org/en-US/docs/Web/API/ReadableStream/from_static) before returning or sending it so it can be transferred.
 
 ## 📖Examples
 
