@@ -240,7 +240,8 @@ export default class TransferAdapter implements Adapter {
 ```typescript
 import { defineProxy, type Adapter, type OnMessage, type SendMessage } from 'comctx'
 
-type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'>
+type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'> &
+  Partial<Pick<Worker, 'terminate'>>
 
 class WorkerAdapter implements Adapter {
   constructor(
@@ -256,6 +257,10 @@ class WorkerAdapter implements Adapter {
     const handler = (event: MessageEvent) => callback(event.data)
     this.worker.addEventListener('message', handler)
     return () => this.worker.removeEventListener('message', handler)
+  }
+
+  [Symbol.dispose] = () => {
+    this.worker.terminate?.()
   }
 }
 
@@ -306,9 +311,12 @@ const worker = new Worker(new URL('./worker.ts', import.meta.url), {
   type: 'module',
 })
 
-const api = wrap<WorkerAPI>(worker)
-
-console.log(await api.increment(1))
+{
+  using api = wrap<WorkerAPI>(worker)
+  console.log(await api.increment(1))
+}
+// Leaving the block detaches listeners and terminates the worker
+// (or call `api[Symbol.dispose]()` manually).
 ```
 
 ## 🔌 Adapter Interface

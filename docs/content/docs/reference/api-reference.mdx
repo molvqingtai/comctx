@@ -447,7 +447,8 @@ Comctx can be used to build a [Comlink](https://github.com/GoogleChromeLabs/coml
 ```ts
 import { defineProxy, type Adapter, type OnMessage, type SendMessage } from 'comctx'
 
-type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'>
+type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'> &
+  Partial<Pick<Worker, 'terminate'>>
 
 class WorkerAdapter implements Adapter {
   constructor(
@@ -463,6 +464,10 @@ class WorkerAdapter implements Adapter {
     const handler = (event: MessageEvent) => callback(event.data)
     this.worker.addEventListener('message', handler)
     return () => this.worker.removeEventListener('message', handler)
+  }
+
+  [Symbol.dispose] = () => {
+    this.worker.terminate?.()
   }
 }
 

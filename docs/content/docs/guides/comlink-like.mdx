@@ -15,7 +15,8 @@ The example below is inspired by [`@wordpress/worker-threads`](https://github.co
 ```ts title="comlink.ts"
 import { defineProxy, type Adapter, type OnMessage, type SendMessage } from 'comctx'
 
-type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'>
+type WorkerEndpoint = Pick<Worker, 'postMessage' | 'addEventListener' | 'removeEventListener'> &
+  Partial<Pick<Worker, 'terminate'>>
 
 class WorkerAdapter implements Adapter {
   constructor(
@@ -31,6 +32,10 @@ class WorkerAdapter implements Adapter {
     const handler = (event: MessageEvent) => callback(event.data)
     this.worker.addEventListener('message', handler)
     return () => this.worker.removeEventListener('message', handler)
+  }
+
+  [Symbol.dispose] = () => {
+    this.worker.terminate?.()
   }
 }
 
@@ -81,9 +86,12 @@ const worker = new Worker(new URL('./worker.ts', import.meta.url), {
   type: 'module',
 })
 
-const api = wrap<WorkerAPI>(worker)
-
-console.log(await api.increment(1))
+{
+  using api = wrap<WorkerAPI>(worker)
+  console.log(await api.increment(1))
+}
+// Leaving the block detaches listeners and terminates the worker
+// (or call `api[Symbol.dispose]()` manually).
 ```
 
 ## How it works
@@ -95,7 +103,7 @@ This wrapper keeps the Comctx transport model, but exposes a smaller API surface
 - both sides use the same `namespace`
 - `readinessCheck: false` disables the provider readiness check, which is useful when the Provider side may not be ready immediately, such as when worker code or iframe content loads asynchronously
 - `transfer: true` enables transferable object support
-- If `WorkerAdapter` also implements `[Symbol.dispose]()` (or `[Symbol.asyncDispose]()`), `wrap(worker)` automatically inherits `Disposable` (or `AsyncDisposable`), allowing callers to write `using api = wrap<WorkerAPI>(worker)` (or `await using`)
+- `[Symbol.dispose]` replaces Comlink's custom `releaseProxy` symbol with standard `Disposable` cleanup: exiting `using api = wrap<WorkerAPI>(worker)` (or calling `api[Symbol.dispose]()`) detaches all Comctx listeners and terminates the worker (if you share one worker across multiple proxies, remove `this.worker.terminate?.()` and keep an empty `[Symbol.dispose] = () => {}` to detach listeners only)
 
 ## When to use this pattern
 
