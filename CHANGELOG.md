@@ -1,3 +1,10 @@
+## [2.0.1](https://github.com/molvqingtai/comctx/compare/v2.0.0...v2.0.1) (2026-12-15)
+
+
+### Bug Fixes
+
+* **core:** unify apply and callback listener registration in Promise.all ([7628b50](https://github.com/molvqingtai/comctx/commit/7628b506d238cef92cf80dd713af1a66e75a62b8))
+
 # [2.0.0](https://github.com/molvqingtai/comctx/compare/v1.7.7...v2.0.0) (2026-12-15)
 
 
