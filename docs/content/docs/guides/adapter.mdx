@@ -228,7 +228,7 @@ export default class WindowAdapter implements Adapter {
 
 ## Resource disposal (`Symbol.dispose` / `Symbol.asyncDispose`)
 
-Every root proxy returned by `inject(adapter)` is disposable by default (`Disposable`), so `using proxy = inject(adapter)` always detaches internal Comctx listeners (including callback listeners) when leaving scope without touching shared transports. Adapters can also optionally implement `[Symbol.dispose]()` or `[Symbol.asyncDispose]()` (for example to call `worker.terminate()` or close an async transport), which Comctx invokes after detaching internal listeners:
+Every `inject(adapter)` proxy is disposable: it detaches internal listeners first, then calls the adapter's `[Symbol.dispose]()` or `[Symbol.asyncDispose]()` if defined:
 
 ```ts
 class DisposableWorkerAdapter implements Adapter {
@@ -272,9 +272,9 @@ class NodeWorkerAdapter implements Adapter {
 }
 ```
 
-- When an adapter implements neither symbol, `inject(adapter)` still returns `T & Disposable` (`using` / `await using` detach internal Comctx listeners while leaving shared channels open).
-- When only `[Symbol.dispose]` is implemented, `await using` also works via the standard JavaScript fallback.
-- When only `[Symbol.asyncDispose]` is implemented, the root proxy exposes `AsyncDisposable` only (requiring `await using` so async teardown is never skipped).
+- Plain adapters still return `T & Disposable` (`using` detaches internal listeners without closing shared channels).
+- `[Symbol.dispose]` also works with `await using` via standard JS fallback.
+- `[Symbol.asyncDispose]` alone exposes `AsyncDisposable` only (requires `await using`).
 
 ## Notes
 

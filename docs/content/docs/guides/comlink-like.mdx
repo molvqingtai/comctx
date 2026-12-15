@@ -103,7 +103,7 @@ This wrapper keeps the Comctx transport model, but exposes a smaller API surface
 - both sides use the same `namespace`
 - `readinessCheck: false` disables the provider readiness check, which is useful when the Provider side may not be ready immediately, such as when worker code or iframe content loads asynchronously
 - `transfer: true` enables transferable object support
-- `[Symbol.dispose]` replaces Comlink's custom `releaseProxy` symbol with standard `Disposable` cleanup: exiting `using api = wrap<WorkerAPI>(worker)` (or calling `api[Symbol.dispose]()`) detaches all Comctx listeners and terminates the worker (if you share one worker across multiple proxies, simply omit `[Symbol.dispose]` on `WorkerAdapter`—`using api = wrap<WorkerAPI>(worker)` still detaches all listeners without terminating the shared worker)
+- `[Symbol.dispose]` replaces Comlink's `releaseProxy`: `using api = wrap<WorkerAPI>(worker)` detaches listeners and terminates the worker (omit it on `WorkerAdapter` to keep a shared worker alive)
 
 ## When to use this pattern
 

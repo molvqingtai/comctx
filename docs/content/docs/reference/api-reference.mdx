@@ -366,7 +366,7 @@ interface Adapter<T extends MessageMeta = MessageMeta> {
 }
 ```
 
-Every root proxy returned by `inject(adapter)` is `Disposable` by default, detaching internal Comctx listeners registered by that proxy on disposal. When an adapter also implements `[Symbol.dispose]` or `[Symbol.asyncDispose]`, Comctx invokes the adapter's disposer in `finally` after detaching internal listeners (if an adapter implements only `[Symbol.asyncDispose]`, the root proxy exposes `AsyncDisposable` only):
+Every `inject(adapter)` root proxy is disposable: it detaches internal listeners first, then calls the adapter's `[Symbol.dispose]` / `[Symbol.asyncDispose]` in `finally` (async-only adapters expose `AsyncDisposable` only):
 
 ```ts
 // Any adapter (or sync adapter with `[Symbol.dispose]()`)
